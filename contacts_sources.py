@@ -11,8 +11,14 @@ contactée. Pas de scraping de réseaux sociaux, pas de donnée personnelle
 de dirigeant, pas de coordonnée de tiers.
 """
 
+import json
+import os
 import re
 import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
 
 FORMES_JURIDIQUES = {"sas", "sasu", "sarl", "eurl", "sci", "snc", "sa", "scop",
                      "eirl", "ei", "selarl", "scm", "gie", "association"}
@@ -64,3 +70,68 @@ def noms_correspondent(nom_poi, nom_prospect):
     if len(a) < 3 or len(b) < 3:
         return False
     return a == b or a in b or b in a
+
+
+PLACES_URL = "https://places.googleapis.com/v1/places:searchText"
+PLACES_CLE_PATH = Path(__file__).parent / "google_places_cle.txt"
+PLACES_CHAMPS = ("places.nationalPhoneNumber,places.formattedAddress,"
+                 "places.websiteUri,places.displayName")
+PLACES_RAYON_BIAIS_M = 2000.0   # biais, pas un filtre : Places élargit si besoin
+PLACES_MAX_RESULTATS = 3
+
+
+def charger_cle_places():
+    """Clé Google Places : fichier à côté du script, sinon variable d'env.
+    Retourne '' si absente — l'appelant se rabat alors sur OSM seul."""
+    if PLACES_CLE_PATH.exists():
+        try:
+            for ligne in PLACES_CLE_PATH.read_text(encoding="utf-8").splitlines():
+                ligne = ligne.strip()
+                if ligne and not ligne.startswith("#"):
+                    return ligne
+        except OSError:
+            pass
+    return os.environ.get("GOOGLE_PLACES_API_KEY", "").strip()
+
+
+def http_post_json(url, corps, entetes, timeout=10):
+    """POST JSON -> dict, ou None si injoignable. Signale un dépassement de quota."""
+    data = json.dumps(corps).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=entetes, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        if err.code in (429, 403):
+            print(f"  ! Google Places HTTP {err.code} — quota atteint ou clé refusée.")
+        return None
+    except Exception:
+        return None
+
+
+def chercher_places(nom, commune, code_postal, position, cle):
+    """Téléphone publié sur la fiche Google Business du prospect.
+
+    position (lat, lon) sert de biais géographique : sans elle la requête
+    reste purement textuelle, plus exposée aux homonymes — d'où le
+    garde-fou contact_plausible() appliqué dans tous les cas."""
+    if not cle or not (nom or "").strip():
+        return {}
+    corps = {"textQuery": f"{nom} {commune}".strip(),
+             "maxResultCount": PLACES_MAX_RESULTATS,
+             "languageCode": "fr", "regionCode": "FR"}
+    if position:
+        corps["locationBias"] = {"circle": {
+            "center": {"latitude": position[0], "longitude": position[1]},
+            "radius": PLACES_RAYON_BIAIS_M}}
+    entetes = {"Content-Type": "application/json", "X-Goog-Api-Key": cle,
+               "X-Goog-FieldMask": PLACES_CHAMPS}
+    data = http_post_json(PLACES_URL, corps, entetes)
+    for lieu in (data or {}).get("places", []):
+        if not contact_plausible(lieu.get("formattedAddress", ""), commune, code_postal):
+            continue
+        tel = normaliser_tel(lieu.get("nationalPhoneNumber", ""))
+        site = lieu.get("websiteUri") or ""
+        if tel or site:
+            return {"telephone": tel, "site": site}
+    return {}

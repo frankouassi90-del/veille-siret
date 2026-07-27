@@ -2,9 +2,10 @@
 """Tests des sources de contact. Aucun accès réseau : tout est mocké."""
 
 import unittest
+from unittest import mock
 
-from contacts_sources import (contact_plausible, noms_correspondent,
-                              normaliser_nom, normaliser_tel)
+from contacts_sources import (chercher_places, contact_plausible,
+                              noms_correspondent, normaliser_nom, normaliser_tel)
 
 
 class TestNormaliserTel(unittest.TestCase):
@@ -65,6 +66,50 @@ class TestNormaliserNom(unittest.TestCase):
 
     def test_separateur_tiret(self):
         self.assertEqual(normaliser_nom("Pyla Rénovation", "-"), "pyla-renovation")
+
+
+class TestChercherPlaces(unittest.TestCase):
+    @mock.patch("contacts_sources.http_post_json")
+    def test_resultat_plausible_retenu(self, faux_post):
+        faux_post.return_value = {"places": [{
+            "nationalPhoneNumber": "05 56 12 34 56",
+            "formattedAddress": "12 Rue Sainte-Catherine, 33000 Bordeaux, France",
+            "websiteUri": "https://exemple.fr"}]}
+        res = chercher_places("LE BISTROT", "BORDEAUX", "33000",
+                              (44.8378, -0.5792), "CLE")
+        self.assertEqual(res["telephone"], "05 56 12 34 56")
+        self.assertEqual(res["site"], "https://exemple.fr")
+
+    @mock.patch("contacts_sources.http_post_json")
+    def test_homonyme_autre_ville_ecarte(self, faux_post):
+        faux_post.return_value = {"places": [{
+            "nationalPhoneNumber": "01 42 00 00 00",
+            "formattedAddress": "3 Rue de Rivoli, 75001 Paris, France"}]}
+        res = chercher_places("LE BISTROT", "BORDEAUX", "33000", None, "CLE")
+        self.assertEqual(res, {})
+
+    @mock.patch("contacts_sources.http_post_json")
+    def test_biais_geographique_transmis(self, faux_post):
+        faux_post.return_value = {"places": []}
+        chercher_places("X", "BORDEAUX", "33000", (44.8378, -0.5792), "CLE")
+        corps = faux_post.call_args[0][1]
+        self.assertEqual(corps["locationBias"]["circle"]["center"]["latitude"], 44.8378)
+
+    @mock.patch("contacts_sources.http_post_json")
+    def test_sans_position_pas_de_biais(self, faux_post):
+        faux_post.return_value = {"places": []}
+        chercher_places("X", "BORDEAUX", "33000", None, "CLE")
+        self.assertNotIn("locationBias", faux_post.call_args[0][1])
+
+    @mock.patch("contacts_sources.http_post_json")
+    def test_sans_cle_aucun_appel(self, faux_post):
+        self.assertEqual(chercher_places("X", "BORDEAUX", "33000", None, ""), {})
+        faux_post.assert_not_called()
+
+    @mock.patch("contacts_sources.http_post_json")
+    def test_reponse_vide(self, faux_post):
+        faux_post.return_value = None
+        self.assertEqual(chercher_places("X", "BORDEAUX", "33000", None, "CLE"), {})
 
 
 if __name__ == "__main__":
