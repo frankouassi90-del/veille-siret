@@ -46,7 +46,7 @@ Fondation testable des deux sources. `normaliser_nom` et `FORMES_JURIDIQUES` **d
 **Files:**
 - Create: `contacts_sources.py`
 - Create: `test_contacts_sources.py`
-- Modify: `veille_prospection.py` (retirer `FORMES_JURIDIQUES` et `normaliser_nom`, les importer)
+- Modify: `veille_prospection.py` (retirer `FORMES_JURIDIQUES` et `normaliser_nom` ; n'importer que `normaliser_nom`)
 
 **Interfaces:**
 - Consumes: rien (premier task)
@@ -233,20 +233,22 @@ Expected: PASS — 16 tests OK
 Dans `veille_prospection.py`, supprimer la définition de `FORMES_JURIDIQUES` (lignes ~78-79) et la fonction `normaliser_nom` (lignes ~660-667), puis ajouter l'import après les imports stdlib (après `from pathlib import Path`) :
 
 ```python
-from contacts_sources import FORMES_JURIDIQUES, normaliser_nom
+from contacts_sources import normaliser_nom
 ```
 
-Cette ligne d'import sera étendue à la Task 6, quand `chercher_places`, `chercher_osm` et `charger_cle_places` seront réellement utilisés par le script principal. N'importer à ce stade que ces deux noms : importer une fonction qui n'existe pas encore casserait le script.
+**N'importer que `normaliser_nom`.** Vérifié dans le source : `FORMES_JURIDIQUES` n'est utilisé qu'à la ligne 666, à l'intérieur de `normaliser_nom` lui-même — qui part dans le nouveau module. Le réimporter dans `veille_prospection.py` serait un import mort. `normaliser_nom` reste en revanche utilisé par `variantes_domaine` (ligne 679) et `site_plausible` (lignes 696-697), qui ne bougent pas.
+
+Cette ligne d'import sera étendue à la Task 6, quand `chercher_places`, `chercher_osm` et `charger_cle_places` seront réellement utilisés. Ne pas importer à ce stade une fonction qui n'existe pas encore : le script casserait.
 
 - [ ] **Step 6: Vérifier que le script principal fonctionne toujours**
 
 Run:
 
 ```bash
-cd "C:/Users/frank/Desktop/veille-siret" && "C:/Users/frank/AppData/Local/hermes/hermes-agent/venv/Scripts/python.exe" -c "import veille_prospection as v; print(v.normaliser_nom('Ô PTI SNACK (SAS)')); print(sorted(v.FORMES_JURIDIQUES)[:3])"
+cd "C:/Users/frank/Desktop/veille-siret" && "C:/Users/frank/AppData/Local/hermes/hermes-agent/venv/Scripts/python.exe" -c "import veille_prospection as v; print(v.normaliser_nom('Ô PTI SNACK (SAS)')); print(v.site_plausible('<p>33200 Bordeaux</p>', {'commune':'BORDEAUX','adresse_siege':'X 33200 BORDEAUX'}))"
 ```
 
-Expected: affiche `optisnack` puis `['association', 'ei', 'eirl']`
+Expected: affiche `optisnack` puis `True` — la fonction déplacée reste bien câblée à ses appelants d'origine
 
 - [ ] **Step 7: Commit**
 
@@ -1064,8 +1066,8 @@ Expected: FAIL — `AttributeError: module 'veille_prospection' has no attribute
 Compléter l'import en tête de `veille_prospection.py` :
 
 ```python
-from contacts_sources import (FORMES_JURIDIQUES, charger_cle_places,
-                              chercher_osm, chercher_places, normaliser_nom)
+from contacts_sources import (charger_cle_places, chercher_osm,
+                              chercher_places, normaliser_nom)
 ```
 
 Ajouter les constantes près de `REPASSE_JOURS_DEFAUT` (~ligne 75) :
@@ -1355,9 +1357,8 @@ def lancer_rattrapage_contacts(args, out, tag):
 Importer `PLACES_CLE_PATH` en complétant la ligne d'import :
 
 ```python
-from contacts_sources import (FORMES_JURIDIQUES, PLACES_CLE_PATH,
-                              charger_cle_places, chercher_osm, chercher_places,
-                              normaliser_nom)
+from contacts_sources import (PLACES_CLE_PATH, charger_cle_places,
+                              chercher_osm, chercher_places, normaliser_nom)
 ```
 
 Puis brancher la sortie anticipée dans `main()`, juste après le bloc `if args.repasse_seule:` (~ligne 921) :
@@ -1430,39 +1431,19 @@ cd "C:/Users/frank/Desktop/veille-siret" && git add veille_prospection.py test_v
 **Files:**
 - Modify: `veille_prospection.py` (colonnes d'export ~ligne 1133, tournées ~ligne 1191)
 - Modify: `README.md`
-- Modify: `test_veille_contacts.py`
 
 **Interfaces:**
 - Consumes: colonnes `telephone` / `email` reportées sur les prospects (Task 7)
 - Produces: aucun nouveau symbole
 
-- [ ] **Step 1: Write the failing test**
+**Note sur les tests de cette task.** Les modifications d'export sont
+enfouies dans `main()` et ne sont pas appelables isolément. Plutôt qu'un test
+qui inspecterait le texte du source — il vérifierait la présence d'une chaîne
+dans un fichier, pas un comportement — la vérification passe par le step 8,
+qui exécute le vrai script sur les données réelles et contrôle les CSV
+produits. Aucun test unitaire n'est ajouté ici : la suite reste à 54 tests.
 
-Ajouter à `test_veille_contacts.py` :
-
-```python
-class TestColonnesExport(unittest.TestCase):
-    def test_telephone_et_email_dans_les_colonnes(self):
-        """Le numéro doit être lisible directement dans le fichier ouvert
-        avant de partir en tournée, sans croiser avec suivi.csv."""
-        source = Path(v.__file__).read_text(encoding="utf-8")
-        debut = source.index('cols = ["siret"')
-        bloc = source[debut:debut + 900]
-        self.assertIn('"telephone"', bloc)
-        self.assertIn('"email"', bloc)
-```
-
-- [ ] **Step 2: Run test to verify it fails**
-
-Run:
-
-```bash
-cd "C:/Users/frank/Desktop/veille-siret" && "C:/Users/frank/AppData/Local/hermes/hermes-agent/venv/Scripts/python.exe" -m unittest test_veille_contacts.TestColonnesExport -v
-```
-
-Expected: FAIL — `AssertionError: '"telephone"' not found`
-
-- [ ] **Step 3: Ajouter les colonnes aux exports CSV**
+- [ ] **Step 1: Ajouter les colonnes aux exports CSV**
 
 Dans `main()`, dans la liste `cols` (~ligne 1133), insérer `"telephone", "email"` juste après `"dirigeants_rne"` :
 
@@ -1478,7 +1459,7 @@ Dans `main()`, dans la liste `cols` (~ligne 1133), insérer `"telephone", "email
             "score_detail", "recherche_contact", "annuaire_url", "url_bodacc"]
 ```
 
-- [ ] **Step 4: Ajouter la colonne aux tournées**
+- [ ] **Step 2: Ajouter la colonne aux tournées**
 
 Dans l'écriture de `tournees_[DATE].csv` (~ligne 1191), remplacer l'en-tête et la ligne de données :
 
@@ -1499,7 +1480,7 @@ Dans l'écriture de `tournees_[DATE].csv` (~ligne 1191), remplacer l'en-tête et
                             lien if i == 1 else ""])
 ```
 
-- [ ] **Step 5: Exporter les contacts trouvés dans le flux quotidien**
+- [ ] **Step 3: Exporter les contacts trouvés dans le flux quotidien**
 
 Dans `main()`, juste après `f1 = export(f"extraction_brute_{tag}.csv", filtres)` :
 
@@ -1510,7 +1491,7 @@ Dans `main()`, juste après `f1 = export(f"extraction_brute_{tag}.csv", filtres)
         print(f"      {len(contacts_trouves)} contact(s) trouvé(s) -> {chemin}")
 ```
 
-- [ ] **Step 6: Run test to verify it passes**
+- [ ] **Step 4: Vérifier la non-régression de la suite**
 
 Run:
 
@@ -1518,9 +1499,9 @@ Run:
 cd "C:/Users/frank/Desktop/veille-siret" && "C:/Users/frank/AppData/Local/hermes/hermes-agent/venv/Scripts/python.exe" -m unittest discover -p "test_*.py" -v
 ```
 
-Expected: PASS — 55 tests OK
+Expected: PASS — 54 tests OK (inchangé : cette task ne modifie que du code d'export non testable unitairement)
 
-- [ ] **Step 7: Repeupler l'archive avec les nouvelles colonnes**
+- [ ] **Step 5: Repeupler l'archive avec les nouvelles colonnes**
 
 `suivi_resto-na.csv` a été écrit avant la Task 4 : il n'a **ni `adresse_siege`
 ni coordonnées**. Un rattrapage lancé en l'état ne géocoderait rien et
@@ -1542,7 +1523,19 @@ cd "C:/Users/frank/Desktop/veille-siret" && "C:/Users/frank/AppData/Local/hermes
 
 Expected: `avec adresse:` proche du nombre total de lignes
 
-- [ ] **Step 8: Vérifier de bout en bout sur un petit échantillon réel**
+- [ ] **Step 6: Vérifier les colonnes d'export sur les fichiers réellement produits**
+
+C'est la seule vérification des changements de cette task — il n'y a pas de
+test unitaire pour du code d'export enfoui dans `main()`. Le step 5 vient de
+régénérer les exports du profil `resto-na` : contrôler leurs en-têtes.
+
+```bash
+cd "C:/Users/frank/Desktop/veille-siret" && "C:/Users/frank/AppData/Local/hermes/hermes-agent/venv/Scripts/python.exe" -c "import csv,glob;e=sorted(glob.glob('exports/resto-na/extraction_brute_*.csv'))[-1];t=sorted(glob.glob('exports/resto-na/tournees_*.csv'))[-1];print('extraction:',[c for c in next(csv.reader(open(e,encoding='utf-8-sig'),delimiter=';')) if c in ('telephone','email')]);print('tournees:',[c for c in next(csv.reader(open(t,encoding='utf-8-sig'),delimiter=';')) if c=='Téléphone'])"
+```
+
+Expected: `extraction: ['telephone', 'email']` et `tournees: ['Téléphone']`
+
+- [ ] **Step 7: Vérifier la chaîne complète sur un petit échantillon réel**
 
 Run:
 
@@ -1552,7 +1545,7 @@ cd "C:/Users/frank/Desktop/veille-siret" && "C:/Users/frank/AppData/Local/hermes
 
 Expected: géocode 5 adresses via la BAN, interroge OpenStreetMap (Places est sauté faute de clé, avec le message correspondant), écrit `suivi_resto-na.csv` sans erreur.
 
-Vérifier que les colonnes sont remplies :
+Vérifier que l'état de recherche est bien persisté :
 
 ```bash
 cd "C:/Users/frank/Desktop/veille-siret" && "C:/Users/frank/AppData/Local/hermes/hermes-agent/venv/Scripts/python.exe" -c "import csv;l=list(csv.DictReader(open('suivi_resto-na.csv',encoding='utf-8-sig'),delimiter=';'));t=[x for x in l if x.get('derniere_recherche_contact')];print('traitees:',len(t));print('geocodees:',sum(1 for x in t if x.get('latitude')));print('tentatives:',[x.get('tentatives_contact') for x in t])"
@@ -1560,7 +1553,7 @@ cd "C:/Users/frank/Desktop/veille-siret" && "C:/Users/frank/AppData/Local/hermes
 
 Expected: `traitees: 5`, `geocodees:` entre 1 et 5, et `tentatives:` une liste de cinq `'1'`
 
-- [ ] **Step 9: Documenter dans le README**
+- [ ] **Step 8: Documenter dans le README**
 
 Ajouter une section après « Repasse contacts (J+30) » :
 
@@ -1613,10 +1606,10 @@ coordonnée de tiers non prospect.
 
 Compléter aussi le tableau de `suivi.csv` dans la section « Suivi et rattrapage » en mentionnant les nouvelles colonnes `telephone`, `source_contact`, `tentatives_contact`.
 
-- [ ] **Step 10: Commit**
+- [ ] **Step 9: Commit**
 
 ```bash
-cd "C:/Users/frank/Desktop/veille-siret" && git add veille_prospection.py test_veille_contacts.py README.md && git commit -m "Expose telephone et email dans les exports, documente la recherche de contact"
+cd "C:/Users/frank/Desktop/veille-siret" && git add veille_prospection.py README.md && git commit -m "Expose telephone et email dans les exports, documente la recherche de contact"
 ```
 
 ---
