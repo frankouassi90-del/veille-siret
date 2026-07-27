@@ -45,6 +45,8 @@ from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from contacts_sources import normaliser_nom
+
 BODACC_URL = "https://bodacc-datadila.opendatasoft.com/api/explore/v2.1/catalog/datasets/annonces-commerciales/records"
 RECHERCHE_URL = "https://recherche-entreprises.api.gouv.fr/search"
 
@@ -75,8 +77,6 @@ STATUT_INITIAL = "a_contacter"
 REPASSE_JOURS_DEFAUT = 21
 REPASSE_MAX_DOMAINES = 4      # domaines candidats sondés par prospect
 REPASSE_INTERVALLE = 7        # jours avant de re-sonder un prospect déjà repassé
-FORMES_JURIDIQUES = {"sas", "sasu", "sarl", "eurl", "sci", "snc", "sa", "scop",
-                     "eirl", "ei", "selarl", "scm", "gie", "association"}
 
 # Libellés NAF les plus courants pour la prospection locale (extensible)
 NAF_LIB = {
@@ -655,16 +655,6 @@ def http_texte(url, taille_max=250_000):
         return brut.decode("utf-8", errors="replace")
     except Exception:
         return None
-
-
-def normaliser_nom(nom, sep=""):
-    """'Ô PTI SNACK (SAS)' -> 'optisnack' : base pour deviner un nom de domaine.
-    Avec sep='-' : 'pyla-renovation', l'autre convention courante des sites de PME."""
-    sans_accent = "".join(c for c in unicodedata.normalize("NFKD", nom or "")
-                          if not unicodedata.combining(c))
-    mots = [m for m in re.split(r"[^A-Za-z0-9]+", sans_accent.lower())
-            if m and m not in FORMES_JURIDIQUES]
-    return sep.join(mots)
 
 
 def variantes_domaine(p):
