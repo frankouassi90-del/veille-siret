@@ -10,3 +10,6 @@ rattrapage*.json
 
 __pycache__/
 *.pyc
+
+# Espace de travail scratch du pilotage subagent-driven
+.superpowers/
