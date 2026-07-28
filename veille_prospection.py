@@ -1082,14 +1082,20 @@ def rechercher_contacts(candidats, cle_places, mode_rattrapage, plafond,
     selon que la première source aboutit).
 
     sauvegarde = callable optionnel invoqué toutes les SAUVEGARDE_TOUS_LES
-    fiches. Indispensable en rattrapage : le traitement dure des heures et
-    une interruption ne doit rien faire perdre — les fiches déjà tentées
+    fiches. Indispensable en rattrapage : le traitement dure des heures et la
+    relance doit reprendre là où elle s'est arrêtée — les fiches déjà tentées
     sortent ensuite d'elles-mêmes par le cooldown.
+
+    Une source qui ne répond pas (None) n'est pas une source qui ne trouve
+    rien ({}) : la fiche n'a alors pas été réellement évaluée et ne consomme
+    pas une de ses 6 tentatives. Sans cette distinction, un rate-limit
+    d'Overpass sur un rattrapage de 4 000 fiches épuisait tout le backlog en
+    six exécutions, sans qu'aucune fiche n'ait été sondée pour de bon.
 
     Retourne les fiches devenues joignables."""
     aujourd_hui = date.today().isoformat()
     ordre = ("osm", "google_places") if mode_rattrapage else ("google_places", "osm")
-    trouves, traitees = [], 0
+    trouves, traitees, non_evaluees = [], 0, 0
     for ligne in candidats:
         if traitees >= plafond:
             print(f"      Plafond de {plafond} fiche(s) atteint — le reste attendra "
@@ -1099,17 +1105,21 @@ def rechercher_contacts(candidats, cle_places, mode_rattrapage, plafond,
         biais = pos or ligne.get("_biais_approx")
         nom, commune = ligne.get("nom", ""), ligne.get("commune", "")
         cp = code_postal_de(ligne)
-        resultat, source = {}, ""
+        resultat, source, panne = {}, "", False
         for src in ordre:
             if src == "google_places":
                 if not cle_places:
                     continue
-                resultat = chercher_places(nom, commune, cp, biais, cle_places)
+                reponse = chercher_places(nom, commune, cp, biais, cle_places)
             else:
-                # pos strict : jamais le centroïde approximatif ici
-                resultat = chercher_osm(nom, pos)
-            if resultat:
-                source = src
+                if not pos:
+                    continue  # pos strict : jamais le centroïde approximatif ici
+                reponse = chercher_osm(nom, pos)
+            if reponse is None:      # source injoignable, pas source muette
+                panne = True
+                continue
+            if reponse:
+                resultat, source = reponse, src
                 break
         # Une seule pause par fiche, quel que soit le nombre de sources
         # interrogées : à l'intérieur de la boucle, le break du cas succès la
@@ -1118,8 +1128,15 @@ def rechercher_contacts(candidats, cle_places, mode_rattrapage, plafond,
         # ~1 requête/seconde visé).
         time.sleep(RECHERCHE_CONTACT_PAUSE)
         traitees += 1
-        ligne["derniere_recherche_contact"] = aujourd_hui
-        ligne["tentatives_contact"] = str(tentatives_contact_de(ligne) + 1)
+        if not resultat and panne:
+            # Incident réseau : la fiche reste intacte, elle repassera au
+            # prochain run sans avoir consommé de tentative. Le plafond, lui,
+            # est bien décompté — sinon une panne totale reboucle sur tout le
+            # backlog.
+            non_evaluees += 1
+        else:
+            ligne["derniere_recherche_contact"] = aujourd_hui
+            ligne["tentatives_contact"] = str(tentatives_contact_de(ligne) + 1)
         if resultat:
             if resultat.get("telephone"):
                 ligne["telephone"] = resultat["telephone"]
@@ -1130,6 +1147,10 @@ def rechercher_contacts(candidats, cle_places, mode_rattrapage, plafond,
             print(f"      -> {nom[:38]:<38} {ligne.get('telephone') or '—':<16} ({source})")
         if sauvegarde and traitees % SAUVEGARDE_TOUS_LES == 0:
             sauvegarde()
+    if non_evaluees:
+        print(f"      ! {non_evaluees} fiche(s) non évaluée(s) : source "
+              "injoignable (quota, blocage ou réseau). Leurs tentatives n'ont "
+              "pas été consommées — relance plus tard.")
     return trouves
 
 

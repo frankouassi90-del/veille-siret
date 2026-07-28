@@ -130,7 +130,11 @@ def chercher_places(nom, commune, code_postal, position, cle):
     commune, donc ils citent tous la bonne ville. Un prospect sans fiche
     Google ('SARL J. DUPONT') se verrait alors attribuer le téléphone du
     premier commerce bordelais renvoyé. Le nom doit correspondre aussi —
-    mieux vaut aucun contact qu'un mauvais numéro."""
+    mieux vaut aucun contact qu'un mauvais numéro.
+
+    Retourne {} si la source a répondu sans rien d'exploitable, None si elle
+    n'a pas répondu du tout — l'appelant ne doit pas facturer une tentative
+    à la fiche pour une panne de transport."""
     if not cle or not (nom or "").strip():
         return {}
     corps = {"textQuery": f"{nom} {commune}".strip(),
@@ -143,7 +147,9 @@ def chercher_places(nom, commune, code_postal, position, cle):
     entetes = {"Content-Type": "application/json", "X-Goog-Api-Key": cle,
                "X-Goog-FieldMask": PLACES_CHAMPS}
     data = http_post_json(PLACES_URL, corps, entetes)
-    for lieu in (data or {}).get("places", []):
+    if data is None:
+        return None
+    for lieu in data.get("places", []):
         if not contact_plausible(lieu.get("formattedAddress", ""), commune, code_postal):
             continue
         if not noms_correspondent(nom_affiche_places(lieu), nom):
@@ -161,7 +167,11 @@ OSM_MAX_ELEMENTS = 40
 
 
 def http_post_form(url, champs, timeout=30):
-    """POST form-urlencoded -> dict, ou None si injoignable."""
+    """POST form-urlencoded -> dict, ou None si injoignable.
+
+    Signale le code HTTP comme le fait http_post_json : un blocage
+    d'overpass-api.de (429 quand l'instance publique rate-limite, 504 quand
+    elle sature) était jusqu'ici indistinguable de « rien trouvé »."""
     data = urllib.parse.urlencode(champs).encode("utf-8")
     req = urllib.request.Request(
         url, data=data, method="POST",
@@ -170,6 +180,13 @@ def http_post_form(url, champs, timeout=30):
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        if err.code in (429, 504):
+            print(f"  ! Overpass HTTP {err.code} — instance publique saturée "
+                  "ou requêtes trop rapprochées.")
+        else:
+            print(f"  ! Overpass HTTP {err.code}.")
+        return None
     except Exception:
         return None
 
@@ -181,7 +198,11 @@ def chercher_osm(nom, position):
     adresse déjà vérifiée sert elle-même de garde-fou anti-homonyme, ce qui
     dispense du contrôle de commune appliqué à Places. Un centroïde de
     commune rendrait ce rayon absurde — l'appelant ne doit donc jamais en
-    passer un ici."""
+    passer un ici.
+
+    Retourne {} si la source a répondu sans rien d'exploitable, None si elle
+    n'a pas répondu du tout — l'appelant ne doit pas facturer une tentative
+    à la fiche pour une panne de transport."""
     if not position or not (nom or "").strip():
         return {}
     lat, lon = position
@@ -193,7 +214,9 @@ def chercher_osm(nom, position):
                f'way({autour})["contact:phone"];'
                f");out tags {OSM_MAX_ELEMENTS};")
     data = http_post_form(OVERPASS_URL, {"data": requete})
-    for element in (data or {}).get("elements", []):
+    if data is None:
+        return None
+    for element in data.get("elements", []):
         tags = element.get("tags") or {}
         if not noms_correspondent(tags.get("name", ""), nom):
             continue

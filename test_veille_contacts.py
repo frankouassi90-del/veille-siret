@@ -474,6 +474,72 @@ class TestRechercherContacts(unittest.TestCase):
 
     @mock.patch.object(v, "chercher_osm")
     @mock.patch.object(v, "chercher_places")
+    def test_source_injoignable_ne_consomme_pas_de_tentative(self, faux_places, faux_osm):
+        """Le scénario vedette de la branche : --rattrapage-contacts sur 4 000
+        fiches fait rate-limiter overpass-api.de. Avec l'ancien code, le run
+        affichait « Aucun contact trouvé cette fois » ET incrémentait
+        tentatives_contact sur les 4 000 fiches : six runs suffisaient à
+        épuiser définitivement tout le backlog sans qu'une seule fiche ait été
+        réellement sondée."""
+        faux_places.return_value, faux_osm.return_value = None, None
+        ligne = self._ligne()
+        trouves = v.rechercher_contacts([ligne], "CLE", True, 100)
+        self.assertEqual(trouves, [])
+        self.assertEqual(ligne["tentatives_contact"], "")
+        self.assertNotIn("derniere_recherche_contact", ligne)
+
+    @mock.patch.object(v, "chercher_osm")
+    @mock.patch.object(v, "chercher_places")
+    def test_une_seule_source_en_panne_suffit(self, faux_places, faux_osm):
+        # OSM injoignable, Places muet : la fiche n'a pas été pleinement
+        # évaluée, elle garde ses tentatives.
+        faux_osm.return_value, faux_places.return_value = None, {}
+        ligne = self._ligne()
+        v.rechercher_contacts([ligne], "CLE", True, 100)
+        self.assertEqual(ligne["tentatives_contact"], "")
+
+    @mock.patch.object(v, "chercher_osm")
+    @mock.patch.object(v, "chercher_places")
+    def test_panne_rattrapee_par_l_autre_source(self, faux_places, faux_osm):
+        # OSM injoignable mais Places trouve : la tentative est bien comptée.
+        faux_osm.return_value = None
+        faux_places.return_value = {"telephone": "05 56 12 34 56", "site": ""}
+        ligne = self._ligne()
+        trouves = v.rechercher_contacts([ligne], "CLE", True, 100)
+        self.assertEqual(len(trouves), 1)
+        self.assertEqual(ligne["tentatives_contact"], "1")
+
+    @mock.patch.object(v, "chercher_osm")
+    @mock.patch.object(v, "chercher_places")
+    def test_panne_decompte_quand_meme_le_plafond(self, faux_places, faux_osm):
+        # Sinon une panne totale reboucle sur tout le backlog en rafale.
+        faux_places.return_value, faux_osm.return_value = None, None
+        lignes = [self._ligne() for _ in range(5)]
+        v.rechercher_contacts(lignes, "CLE", False, 2)
+        self.assertEqual(faux_places.call_count, 2)
+
+    @mock.patch.object(v, "chercher_osm")
+    @mock.patch.object(v, "chercher_places")
+    def test_panne_signalee_en_fin_de_run(self, faux_places, faux_osm):
+        faux_places.return_value, faux_osm.return_value = None, None
+        with mock.patch("builtins.print") as faux_print:
+            v.rechercher_contacts([self._ligne()], "CLE", False, 100)
+        self.assertIn("non évaluée", str(faux_print.call_args_list))
+
+    @mock.patch.object(v, "chercher_osm")
+    @mock.patch.object(v, "chercher_places")
+    def test_sans_position_osm_non_interroge(self, faux_places, faux_osm):
+        # chercher_osm exige une position exacte : inutile de l'appeler, et
+        # surtout ce n'est pas une panne (la tentative reste consommée).
+        faux_places.return_value = {}
+        ligne = self._ligne()
+        ligne["latitude"], ligne["longitude"] = "", ""
+        v.rechercher_contacts([ligne], "CLE", False, 100)
+        faux_osm.assert_not_called()
+        self.assertEqual(ligne["tentatives_contact"], "1")
+
+    @mock.patch.object(v, "chercher_osm")
+    @mock.patch.object(v, "chercher_places")
     def test_sauvegarde_periodique(self, faux_places, faux_osm):
         """Un rattrapage de plusieurs milliers de fiches doit persister en
         cours de route : une interruption ne doit pas perdre le travail fait."""

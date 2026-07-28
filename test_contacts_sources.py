@@ -2,11 +2,12 @@
 """Tests des sources de contact. Aucun accès réseau : tout est mocké."""
 
 import unittest
+import urllib.error
 from unittest import mock
 
 from contacts_sources import (chercher_osm, chercher_places, contact_plausible,
-                              nom_affiche_places, noms_correspondent,
-                              normaliser_nom, normaliser_tel)
+                              http_post_form, nom_affiche_places,
+                              noms_correspondent, normaliser_nom, normaliser_tel)
 
 
 class TestNormaliserTel(unittest.TestCase):
@@ -162,9 +163,16 @@ class TestChercherPlaces(unittest.TestCase):
         faux_post.assert_not_called()
 
     @mock.patch("contacts_sources.http_post_json")
-    def test_reponse_vide(self, faux_post):
-        faux_post.return_value = None
+    def test_aucun_resultat_rend_un_dict_vide(self, faux_post):
+        # La source a répondu, elle ne connaît pas ce prospect.
+        faux_post.return_value = {"places": []}
         self.assertEqual(chercher_places("X", "BORDEAUX", "33000", None, "CLE"), {})
+
+    @mock.patch("contacts_sources.http_post_json")
+    def test_source_injoignable_rend_none(self, faux_post):
+        # Panne / quota : distinct de « rien trouvé », l'appelant en tient compte.
+        faux_post.return_value = None
+        self.assertIsNone(chercher_places("X", "BORDEAUX", "33000", None, "CLE"))
 
 
 class TestChercherOsm(unittest.TestCase):
@@ -202,6 +210,46 @@ class TestChercherOsm(unittest.TestCase):
         chercher_osm("X", (44.8378, -0.5792))
         requete = faux_post.call_args[0][1]["data"]
         self.assertIn("around:500,44.8378,-0.5792", requete)
+
+    @mock.patch("contacts_sources.http_post_form")
+    def test_aucun_resultat_rend_un_dict_vide(self, faux_post):
+        faux_post.return_value = {"elements": []}
+        self.assertEqual(chercher_osm("X", (44.8378, -0.5792)), {})
+
+    @mock.patch("contacts_sources.http_post_form")
+    def test_source_injoignable_rend_none(self, faux_post):
+        faux_post.return_value = None
+        self.assertIsNone(chercher_osm("X", (44.8378, -0.5792)))
+
+
+class TestHttpPostForm(unittest.TestCase):
+    """Overpass est bénévole et mutualisé : un rattrapage de 4 000 fiches se
+    fait rate-limiter. Le blocage doit être visible, pas silencieux."""
+
+    def _erreur(self, code):
+        return urllib.error.HTTPError("url", code, "erreur", {}, None)
+
+    @mock.patch("contacts_sources.urllib.request.urlopen")
+    def test_429_signale_avec_son_code(self, faux_open):
+        faux_open.side_effect = self._erreur(429)
+        with mock.patch("builtins.print") as faux_print:
+            self.assertIsNone(http_post_form("http://exemple", {"data": "x"}))
+        sorties = " ".join(str(a) for appel in faux_print.call_args_list
+                           for a in appel[0])
+        self.assertIn("429", sorties)
+        self.assertIn("Overpass", sorties)
+
+    @mock.patch("contacts_sources.urllib.request.urlopen")
+    def test_autre_code_http_signale_aussi(self, faux_open):
+        faux_open.side_effect = self._erreur(400)
+        with mock.patch("builtins.print") as faux_print:
+            self.assertIsNone(http_post_form("http://exemple", {"data": "x"}))
+        self.assertIn("400", str(faux_print.call_args_list))
+
+    @mock.patch("contacts_sources.urllib.request.urlopen")
+    def test_panne_reseau_reste_silencieuse(self, faux_open):
+        faux_open.side_effect = TimeoutError("timeout")
+        self.assertIsNone(http_post_form("http://exemple", {"data": "x"}))
 
 
 if __name__ == "__main__":
