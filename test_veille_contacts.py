@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """Tests de l'orchestration de recherche de contact (script principal)."""
 
+import contextlib
 import csv
+import io
 import tempfile
 import unittest
 from datetime import date, timedelta
@@ -559,6 +561,97 @@ class TestCodePostalDe(unittest.TestCase):
 
     def test_absent(self):
         self.assertEqual(v.code_postal_de({"adresse_siege": "RUE SANS NUMERO"}), "")
+
+
+class TestExportContactsEtRetourAnticipe(unittest.TestCase):
+    """Deuxième exécution du même jour : la collecte ne ramène rien de neuf et
+    main() retourne tôt pour ne pas écraser les exports du jour par des
+    fichiers vides. La recherche de contact, elle, a bien tourné sur 100
+    nouvelles fiches et trouvé des numéros : son export doit exister. Avec
+    l'ancien ordre (recherche -> sauvegarde -> return -> export contacts), le
+    livrable de la fonctionnalité disparaissait sans un mot."""
+
+    def setUp(self):
+        # main() réaffecte ces globales quand --profil est donné : on remet
+        # les vraies en place après le test, sinon les suivants écrivent dans
+        # un dossier temporaire déjà supprimé.
+        for nom in ("SUIVI_PATH", "ETAT_PATH", "RATTRAPAGE_PATH"):
+            self.addCleanup(setattr, v, nom, getattr(v, nom))
+        patcheur = mock.patch.object(v.time, "sleep")
+        patcheur.start()
+        self.addCleanup(patcheur.stop)
+
+    def _ecrire_suivi(self, chemin):
+        with open(chemin, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.DictWriter(f, fieldnames=v.SUIVI_COLS, delimiter=";")
+            w.writeheader()
+            w.writerow({c: "" for c in v.SUIVI_COLS} |
+                       {"siren": "123456789", "nom": "LE BISTROT",
+                        "commune": "BORDEAUX", "statut": "a_contacter",
+                        "date_detection": "2026-07-01",
+                        "adresse_siege": "2 RUE GAMBETTA 33200 BORDEAUX",
+                        "latitude": "44.8378", "longitude": "-0.5792"})
+
+    def test_contacts_exportes_malgre_le_retour_anticipe(self):
+        with tempfile.TemporaryDirectory() as dossier:
+            racine = Path(dossier)
+            tag = date.today().isoformat()
+            exports = racine / "exports" / "test"
+            exports.mkdir(parents=True)
+            # L'export du jour existe déjà : c'est ce qui déclenche le return.
+            (exports / f"extraction_brute_{tag}.csv").write_text(
+                "deja produit ce matin", encoding="utf-8-sig")
+            self._ecrire_suivi(racine / "suivi_test.csv")
+
+            sortie = io.StringIO()
+            with mock.patch.object(v, "__file__", str(racine / "veille_prospection.py")), \
+                    mock.patch("sys.argv", ["veille_prospection.py", "--profil",
+                                            "test", "--sans-bodacc"]), \
+                    mock.patch.object(v, "charger_cle_sirene", return_value=""), \
+                    mock.patch.object(v, "charger_cle_places", return_value="CLE"), \
+                    mock.patch.object(v, "chercher_osm", return_value={}), \
+                    mock.patch.object(v, "chercher_places",
+                                      return_value={"telephone": "05 56 12 34 56",
+                                                    "site": ""}), \
+                    contextlib.redirect_stdout(sortie):
+                v.main()
+
+            # On est bien passé par le chemin du retour anticipé...
+            self.assertIn("exports du jour conservés intacts", sortie.getvalue())
+            # ... et l'export des contacts a quand même été écrit.
+            export_contacts = exports / f"contacts_places_{tag}.csv"
+            self.assertTrue(export_contacts.exists(),
+                            "l'export contacts_places du jour a été sauté")
+            with open(export_contacts, encoding="utf-8-sig", newline="") as f:
+                lignes = list(csv.reader(f, delimiter=";"))
+            self.assertEqual(lignes[1][1], "LE BISTROT")
+            self.assertEqual(lignes[1][3], "05 56 12 34 56")
+            # Le contact est aussi persisté dans le suivi.
+            with open(racine / "suivi_test.csv", encoding="utf-8-sig", newline="") as f:
+                suivi = list(csv.DictReader(f, delimiter=";"))
+            self.assertEqual(suivi[0]["telephone"], "05 56 12 34 56")
+            self.assertEqual(suivi[0]["source_contact"], "google_places")
+
+    def test_aucun_contact_aucun_fichier_parasite(self):
+        with tempfile.TemporaryDirectory() as dossier:
+            racine = Path(dossier)
+            tag = date.today().isoformat()
+            exports = racine / "exports" / "test"
+            exports.mkdir(parents=True)
+            (exports / f"extraction_brute_{tag}.csv").write_text("x", encoding="utf-8-sig")
+            self._ecrire_suivi(racine / "suivi_test.csv")
+
+            with mock.patch.object(v, "__file__", str(racine / "veille_prospection.py")), \
+                    mock.patch("sys.argv", ["veille_prospection.py", "--profil",
+                                            "test", "--sans-bodacc"]), \
+                    mock.patch.object(v, "charger_cle_sirene", return_value=""), \
+                    mock.patch.object(v, "charger_cle_places", return_value="CLE"), \
+                    mock.patch.object(v, "chercher_osm", return_value={}), \
+                    mock.patch.object(v, "chercher_places", return_value={}), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                v.main()
+
+            self.assertFalse((exports / f"contacts_places_{tag}.csv").exists())
 
 
 class TestFlagsCli(unittest.TestCase):

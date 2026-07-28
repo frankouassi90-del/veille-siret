@@ -1478,6 +1478,18 @@ def main():
     out = dossier_exports
     out.mkdir(parents=True, exist_ok=True)
     tag = date.today().isoformat()
+
+    # Avant tout retour anticipé : les contacts trouvés pendant cette exécution
+    # sont un livrable à part entière, indépendant de la collecte. Écrit plus
+    # bas, cet export était sauté par le `return` de « exports du jour
+    # conservés intacts » — cas très courant, une 2e exécution le même jour ne
+    # ramène rien de neuf mais traite 100 nouvelles fiches de contact. Le
+    # livrable disparaissait alors sans un mot.
+    if contacts_trouves:
+        chemin = export_contacts_trouves(out, tag, contacts_trouves,
+                                         prefixe="contacts_places")
+        print(f"      {len(contacts_trouves)} contact(s) trouvé(s) -> {chemin}")
+
     cols = ["siret", "siren", "nom", "nom_commercial", "type_avis", "type_creation",
             "jours_avant_ouverture", "date_creation_siren", "date_traitement",
             "naf", "naf_libelle",
@@ -1515,11 +1527,6 @@ def main():
         return
 
     f1 = export(f"extraction_brute_{tag}.csv", filtres)
-
-    if contacts_trouves:
-        chemin = export_contacts_trouves(out, tag, contacts_trouves,
-                                         prefixe="contacts_places")
-        print(f"      {len(contacts_trouves)} contact(s) trouvé(s) -> {chemin}")
 
     # Checklist : nouveaux prospects du jour + fiches complétées par le rattrapage,
     # en excluant tout ce qui a déjà été traité (statut != a_contacter dans suivi.csv).
