@@ -983,7 +983,12 @@ def rechercher_contacts(candidats, cle_places, mode_rattrapage, plafond,
             if resultat:
                 source = src
                 break
-            time.sleep(RECHERCHE_CONTACT_PAUSE)
+        # Une seule pause par fiche, quel que soit le nombre de sources
+        # interrogées : à l'intérieur de la boucle, le break du cas succès la
+        # sautait entièrement (rafale vers Overpass), et un double échec en
+        # aurait déclenché deux (inutile — une fois suffit à respecter le
+        # ~1 requête/seconde visé).
+        time.sleep(RECHERCHE_CONTACT_PAUSE)
         traitees += 1
         ligne["derniere_recherche_contact"] = aujourd_hui
         ligne["tentatives_contact"] = str(

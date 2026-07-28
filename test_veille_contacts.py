@@ -194,7 +194,7 @@ class TestRechercherContacts(unittest.TestCase):
         # test de sauvegarde périodique (100 fiches x 2 sources) durerait
         # plus de trois minutes.
         patcheur = mock.patch.object(v.time, "sleep")
-        patcheur.start()
+        self.faux_sleep = patcheur.start()
         self.addCleanup(patcheur.stop)
 
     def _ligne(self):
@@ -212,6 +212,21 @@ class TestRechercherContacts(unittest.TestCase):
         self.assertEqual(len(trouves), 1)
         self.assertEqual(ligne["telephone"], "05 56 12 34 56")
         self.assertEqual(ligne["source_contact"], "google_places")
+        faux_osm.assert_not_called()
+
+    @mock.patch.object(v, "chercher_osm")
+    @mock.patch.object(v, "chercher_places")
+    def test_pause_appliquee_meme_si_succes_immediat(self, faux_places, faux_osm):
+        """Avec l'ancien code, time.sleep() était placé DANS la boucle sur les
+        sources, après le `if resultat: break` du cas succès : il était donc
+        sauté entièrement dès que la première source aboutissait. Sur un
+        rattrapage de plusieurs milliers de fiches, chaque série de succès
+        consécutifs partait alors en rafale vers Overpass. La pause doit être
+        appliquée une fois par fiche traitée, quel que soit le résultat."""
+        faux_places.return_value = {"telephone": "05 56 12 34 56", "site": ""}
+        ligne = self._ligne()
+        v.rechercher_contacts([ligne], "CLE", False, 100)
+        self.faux_sleep.assert_called_once_with(v.RECHERCHE_CONTACT_PAUSE)
         faux_osm.assert_not_called()
 
     @mock.patch.object(v, "chercher_osm")
