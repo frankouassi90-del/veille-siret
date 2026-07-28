@@ -1011,11 +1011,20 @@ def code_postal_de(ligne):
     return m.group(1) if m else ""
 
 
-def candidats_recherche_contact(suivi, aujourd_hui):
+def candidats_recherche_contact(suivi, aujourd_hui, sirens_prioritaires=None):
     """Fiches éligibles à une recherche de contact.
 
     Retenues : encore à contacter, sans coordonnées connues, tentatives non
-    épuisées, et cooldown écoulé depuis la dernière tentative."""
+    épuisées, et cooldown écoulé depuis la dernière tentative.
+
+    sirens_prioritaires : les SIREN détectés par l'exécution en cours. Ils
+    passent en tête, avant le backlog. Sans ce tri, ils sont en fin de liste
+    (un dict conserve l'ordre d'insertion, et les nouveaux sont ajoutés à la
+    fin) : avec 3 900 fiches en attente et un plafond de 100, un prospect du
+    jour n'est jamais atteint — simulé sur les vraies données, aucun jour sur
+    60. La spec exige au contraire « Prospects nouveaux : tentative
+    immédiate »."""
+    prioritaires = set(sirens_prioritaires or ())
     candidats = []
     for ligne in suivi.values():
         if (ligne.get("statut") or STATUT_INITIAL) != STATUT_INITIAL:
@@ -1036,6 +1045,9 @@ def candidats_recherche_contact(suivi, aujourd_hui):
             except ValueError:
                 pass
         candidats.append(ligne)
+    if prioritaires:
+        # Tri stable : les prospects du jour d'abord, le backlog inchangé après.
+        candidats.sort(key=lambda l: l.get("siren", "") not in prioritaires)
     return candidats
 
 
@@ -1399,7 +1411,10 @@ def main():
     # téléphone trouvé figure dans la checklist et les tournées du jour même.
     contacts_trouves = []
     if not args.sans_recherche_contact and suivi_ok:
-        candidats = candidats_recherche_contact(suivi, date.today())
+        # Les prospects détectés aujourd'hui passent devant le backlog : sinon,
+        # dès que celui-ci dépasse le plafond, ils ne sont jamais sondés.
+        candidats = candidats_recherche_contact(
+            suivi, date.today(), {p["siren"] for p in filtres})
         if candidats:
             a_traiter = candidats[:args.max_recherche_contact]
             print(f"\n[Contacts] Recherche sur {len(a_traiter)} fiche(s) "

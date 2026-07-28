@@ -273,6 +273,49 @@ class TestCandidatsRechercheContact(unittest.TestCase):
         self.assertEqual(res, [])
 
 
+class TestPrioriteAuxProspectsDuJour(unittest.TestCase):
+    """Le backlog réel compte 3 914 fiches pour un plafond de 100 : sans
+    priorité explicite, les prospects du jour — ajoutés en fin de dict — ne
+    sont jamais atteints. Simulé sur les vraies données, un prospect neuf
+    n'était sondé aucun jour sur 60."""
+
+    def _backlog(self, n):
+        return {str(i): {"siren": str(i), "statut": "a_contacter",
+                         "telephone": "", "email": "", "tentatives_contact": "",
+                         "derniere_recherche_contact": ""} for i in range(n)}
+
+    def test_prospect_du_jour_traite_malgre_le_backlog(self):
+        suivi = self._backlog(3914)
+        suivi["999999999"] = {"siren": "999999999", "statut": "a_contacter",
+                              "telephone": "", "email": "",
+                              "tentatives_contact": "",
+                              "derniere_recherche_contact": ""}
+        candidats = v.candidats_recherche_contact(
+            suivi, date(2026, 7, 27), {"999999999"})
+        self.assertEqual(candidats[0]["siren"], "999999999")
+        a_traiter = candidats[:v.RECHERCHE_CONTACT_PLAFOND]
+        self.assertIn("999999999", [l["siren"] for l in a_traiter])
+
+    def test_backlog_garde_son_ordre_derriere(self):
+        suivi = self._backlog(5)
+        suivi["2"]["_du_jour"] = True
+        candidats = v.candidats_recherche_contact(suivi, date(2026, 7, 27), {"2"})
+        self.assertEqual([l["siren"] for l in candidats],
+                         ["2", "0", "1", "3", "4"])
+
+    def test_sans_prioritaires_ordre_inchange(self):
+        suivi = self._backlog(4)
+        candidats = v.candidats_recherche_contact(suivi, date(2026, 7, 27))
+        self.assertEqual([l["siren"] for l in candidats], ["0", "1", "2", "3"])
+
+    def test_prioritaire_deja_contacte_reste_ecarte(self):
+        # La priorité ne contourne aucun filtre : elle ne fait que réordonner.
+        suivi = self._backlog(2)
+        suivi["0"]["telephone"] = "05 56 12 34 56"
+        candidats = v.candidats_recherche_contact(suivi, date(2026, 7, 27), {"0"})
+        self.assertEqual([l["siren"] for l in candidats], ["1"])
+
+
 class TestRechercherContacts(unittest.TestCase):
     def setUp(self):
         # RECHERCHE_CONTACT_PAUSE vaut 1 s en production : sans ce patch, le

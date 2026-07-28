@@ -187,6 +187,9 @@ et OpenStreetMap.
 
 Elle tourne automatiquement à chaque collecte, dès la détection, et retente
 les fiches restées sans contact tous les 5 jours (6 tentatives maximum).
+Les prospects détectés par l'exécution en cours passent **en tête**, avant le
+reste du stock en attente : sinon, dès que celui-ci dépasse le plafond de
+`--max-recherche-contact`, ils ne seraient jamais atteints.
 
 ```bash
 # Désactiver (déjà le cas sur le profil national)
