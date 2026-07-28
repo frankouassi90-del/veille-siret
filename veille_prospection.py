@@ -69,7 +69,11 @@ SUIVI_PATH = Path(__file__).parent / "suivi.csv"
 RATTRAPAGE_MAX_TENTATIVES = 10
 SUIVI_COLS = ["siren", "nom", "commune", "naf", "score", "type_avis",
               "date_detection", "statut", "telephone", "email", "site",
-              "derniere_repasse", "notes"]
+              "derniere_repasse", "notes",
+              # Recherche de contact avant visite — ajoutées en fin de liste
+              # pour ne pas déplacer les colonnes éditées dans Excel.
+              "adresse_siege", "latitude", "longitude",
+              "derniere_recherche_contact", "tentatives_contact", "source_contact"]
 STATUT_INITIAL = "a_contacter"
 
 # Repasse contacts : une société de moins de 3 semaines n'a en général ni site ni
@@ -1097,6 +1101,13 @@ def main():
             p["_nouveau"] = False
             p["statut_suivi"] = (existant.get("statut") or STATUT_INITIAL).strip()
             existant["score"] = str(p["score"])
+            # Fiches créées avant l'ajout de ces colonnes : on les complète
+            # dès qu'on repasse sur le prospect, sans écraser l'existant.
+            for champ in ("adresse_siege", "latitude", "longitude"):
+                valeur = p.get(champ) or (p.get("adresse_bodacc", "")
+                                          if champ == "adresse_siege" else "")
+                if valeur and not existant.get(champ):
+                    existant[champ] = valeur
             if p.get("naf") and not existant.get("naf"):  # fiche complétée par rattrapage
                 existant["naf"] = p["naf"]
                 existant["commune"] = p.get("commune", existant.get("commune", ""))
@@ -1109,6 +1120,8 @@ def main():
                 "commune": p.get("commune", ""), "naf": p.get("naf", ""),
                 "score": str(p["score"]), "type_avis": p.get("type_avis", ""),
                 "date_detection": aujourd_hui, "statut": STATUT_INITIAL, "notes": "",
+                "adresse_siege": p.get("adresse_siege") or p.get("adresse_bodacc", ""),
+                "latitude": p.get("latitude", ""), "longitude": p.get("longitude", ""),
             }
     if suivi_ok:
         purges = purger_suivi(suivi, args.purge_suivi)
