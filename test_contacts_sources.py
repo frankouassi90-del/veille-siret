@@ -4,7 +4,7 @@
 import unittest
 from unittest import mock
 
-from contacts_sources import (chercher_places, contact_plausible,
+from contacts_sources import (chercher_osm, chercher_places, contact_plausible,
                               noms_correspondent, normaliser_nom, normaliser_tel)
 
 
@@ -110,6 +110,43 @@ class TestChercherPlaces(unittest.TestCase):
     def test_reponse_vide(self, faux_post):
         faux_post.return_value = None
         self.assertEqual(chercher_places("X", "BORDEAUX", "33000", None, "CLE"), {})
+
+
+class TestChercherOsm(unittest.TestCase):
+    @mock.patch("contacts_sources.http_post_form")
+    def test_poi_correspondant_retenu(self, faux_post):
+        faux_post.return_value = {"elements": [
+            {"tags": {"name": "Autre Commerce", "phone": "05 11 11 11 11"}},
+            {"tags": {"name": "Le Bistrot du Coin", "phone": "+33 5 56 12 34 56",
+                      "website": "https://bistrot.fr"}}]}
+        res = chercher_osm("LE BISTROT DU COIN", (44.8378, -0.5792))
+        self.assertEqual(res["telephone"], "05 56 12 34 56")
+        self.assertEqual(res["site"], "https://bistrot.fr")
+
+    @mock.patch("contacts_sources.http_post_form")
+    def test_tag_contact_phone_accepte(self, faux_post):
+        faux_post.return_value = {"elements": [
+            {"tags": {"name": "Pizza Luigi", "contact:phone": "0556123456"}}]}
+        res = chercher_osm("PIZZA LUIGI SARL", (44.8378, -0.5792))
+        self.assertEqual(res["telephone"], "05 56 12 34 56")
+
+    @mock.patch("contacts_sources.http_post_form")
+    def test_aucun_nom_correspondant(self, faux_post):
+        faux_post.return_value = {"elements": [
+            {"tags": {"name": "Boulangerie Martin", "phone": "05 56 12 34 56"}}]}
+        self.assertEqual(chercher_osm("PIZZA LUIGI", (44.8378, -0.5792)), {})
+
+    @mock.patch("contacts_sources.http_post_form")
+    def test_sans_position_aucun_appel(self, faux_post):
+        self.assertEqual(chercher_osm("PIZZA LUIGI", None), {})
+        faux_post.assert_not_called()
+
+    @mock.patch("contacts_sources.http_post_form")
+    def test_rayon_present_dans_la_requete(self, faux_post):
+        faux_post.return_value = {"elements": []}
+        chercher_osm("X", (44.8378, -0.5792))
+        requete = faux_post.call_args[0][1]["data"]
+        self.assertIn("around:500,44.8378,-0.5792", requete)
 
 
 if __name__ == "__main__":

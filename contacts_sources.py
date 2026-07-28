@@ -135,3 +135,52 @@ def chercher_places(nom, commune, code_postal, position, cle):
         if tel or site:
             return {"telephone": tel, "site": site}
     return {}
+
+
+OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+OSM_RAYON_M = 500          # rayon autour d'une adresse déjà vérifiée
+OSM_MAX_ELEMENTS = 40
+
+
+def http_post_form(url, champs, timeout=30):
+    """POST form-urlencoded -> dict, ou None si injoignable."""
+    data = urllib.parse.urlencode(champs).encode("utf-8")
+    req = urllib.request.Request(
+        url, data=data, method="POST",
+        headers={"Content-Type": "application/x-www-form-urlencoded",
+                 "User-Agent": "veille-prospection/1.0 (prospection B2B locale)"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except Exception:
+        return None
+
+
+def chercher_osm(nom, position):
+    """Téléphone d'un POI OpenStreetMap proche de l'adresse du prospect.
+
+    Exige une position exacte : la recherche par rayon de 500 m autour d'une
+    adresse déjà vérifiée sert elle-même de garde-fou anti-homonyme, ce qui
+    dispense du contrôle de commune appliqué à Places. Un centroïde de
+    commune rendrait ce rayon absurde — l'appelant ne doit donc jamais en
+    passer un ici."""
+    if not position or not (nom or "").strip():
+        return {}
+    lat, lon = position
+    autour = f"around:{OSM_RAYON_M},{lat},{lon}"
+    requete = ("[out:json][timeout:25];("
+               f'node({autour})["phone"];'
+               f'node({autour})["contact:phone"];'
+               f'way({autour})["phone"];'
+               f'way({autour})["contact:phone"];'
+               f");out tags {OSM_MAX_ELEMENTS};")
+    data = http_post_form(OVERPASS_URL, {"data": requete})
+    for element in (data or {}).get("elements", []):
+        tags = element.get("tags") or {}
+        if not noms_correspondent(tags.get("name", ""), nom):
+            continue
+        tel = normaliser_tel(tags.get("phone") or tags.get("contact:phone") or "")
+        site = tags.get("website") or tags.get("contact:website") or ""
+        if tel or site:
+            return {"telephone": tel, "site": site}
+    return {}
