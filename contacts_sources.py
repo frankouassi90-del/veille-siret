@@ -64,9 +64,10 @@ def contact_plausible(adresse_resultat, commune, code_postal):
     return bool(ref) and len(ref) >= 4 and ref in normaliser_nom(adresse_resultat, "-")
 
 
-def noms_correspondent(nom_poi, nom_prospect):
-    """Le POI OpenStreetMap porte-t-il le nom du prospect ?"""
-    a, b = normaliser_nom(nom_poi), normaliser_nom(nom_prospect)
+def noms_correspondent(nom_trouve, nom_prospect):
+    """Le résultat (POI OpenStreetMap ou fiche Places) porte-t-il le nom du
+    prospect ?"""
+    a, b = normaliser_nom(nom_trouve), normaliser_nom(nom_prospect)
     if len(a) < 3 or len(b) < 3:
         return False
     return a == b or a in b or b in a
@@ -109,12 +110,27 @@ def http_post_json(url, corps, entetes, timeout=10):
         return None
 
 
+def nom_affiche_places(lieu):
+    """displayName d'un résultat Places (New) : un objet {text, languageCode}."""
+    affiche = lieu.get("displayName")
+    if isinstance(affiche, dict):
+        return affiche.get("text", "")
+    return affiche or ""
+
+
 def chercher_places(nom, commune, code_postal, position, cle):
     """Téléphone publié sur la fiche Google Business du prospect.
 
     position (lat, lon) sert de biais géographique : sans elle la requête
     reste purement textuelle, plus exposée aux homonymes — d'où le
-    garde-fou contact_plausible() appliqué dans tous les cas."""
+    garde-fou contact_plausible() appliqué dans tous les cas.
+
+    Deux garde-fous, pas un. Le contrôle géographique seul n'écarte presque
+    rien : le locationBias de 2 km a déjà concentré les résultats dans la
+    commune, donc ils citent tous la bonne ville. Un prospect sans fiche
+    Google ('SARL J. DUPONT') se verrait alors attribuer le téléphone du
+    premier commerce bordelais renvoyé. Le nom doit correspondre aussi —
+    mieux vaut aucun contact qu'un mauvais numéro."""
     if not cle or not (nom or "").strip():
         return {}
     corps = {"textQuery": f"{nom} {commune}".strip(),
@@ -129,6 +145,8 @@ def chercher_places(nom, commune, code_postal, position, cle):
     data = http_post_json(PLACES_URL, corps, entetes)
     for lieu in (data or {}).get("places", []):
         if not contact_plausible(lieu.get("formattedAddress", ""), commune, code_postal):
+            continue
+        if not noms_correspondent(nom_affiche_places(lieu), nom):
             continue
         tel = normaliser_tel(lieu.get("nationalPhoneNumber", ""))
         site = lieu.get("websiteUri") or ""

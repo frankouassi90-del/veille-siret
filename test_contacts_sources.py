@@ -5,7 +5,8 @@ import unittest
 from unittest import mock
 
 from contacts_sources import (chercher_osm, chercher_places, contact_plausible,
-                              noms_correspondent, normaliser_nom, normaliser_tel)
+                              nom_affiche_places, noms_correspondent,
+                              normaliser_nom, normaliser_tel)
 
 
 class TestNormaliserTel(unittest.TestCase):
@@ -60,6 +61,22 @@ class TestNomsCorrespondent(unittest.TestCase):
         self.assertFalse(noms_correspondent("", "PIZZA LUIGI"))
 
 
+class TestNomAffichePlaces(unittest.TestCase):
+    def test_objet_display_name(self):
+        # Places (New) : displayName est un objet, le texte est dans .text
+        self.assertEqual(
+            nom_affiche_places({"displayName": {"text": "Pizza Luigi",
+                                                "languageCode": "fr"}}),
+            "Pizza Luigi")
+
+    def test_champ_absent(self):
+        self.assertEqual(nom_affiche_places({}), "")
+
+    def test_chaine_directe_toleree(self):
+        self.assertEqual(nom_affiche_places({"displayName": "Pizza Luigi"}),
+                         "Pizza Luigi")
+
+
 class TestNormaliserNom(unittest.TestCase):
     def test_accents_et_forme_juridique_retires(self):
         self.assertEqual(normaliser_nom("Ô PTI SNACK (SAS)"), "optisnack")
@@ -72,6 +89,7 @@ class TestChercherPlaces(unittest.TestCase):
     @mock.patch("contacts_sources.http_post_json")
     def test_resultat_plausible_retenu(self, faux_post):
         faux_post.return_value = {"places": [{
+            "displayName": {"text": "Le Bistrot", "languageCode": "fr"},
             "nationalPhoneNumber": "05 56 12 34 56",
             "formattedAddress": "12 Rue Sainte-Catherine, 33000 Bordeaux, France",
             "websiteUri": "https://exemple.fr"}]}
@@ -83,8 +101,45 @@ class TestChercherPlaces(unittest.TestCase):
     @mock.patch("contacts_sources.http_post_json")
     def test_homonyme_autre_ville_ecarte(self, faux_post):
         faux_post.return_value = {"places": [{
+            "displayName": {"text": "Le Bistrot"},
             "nationalPhoneNumber": "01 42 00 00 00",
             "formattedAddress": "3 Rue de Rivoli, 75001 Paris, France"}]}
+        res = chercher_places("LE BISTROT", "BORDEAUX", "33000", None, "CLE")
+        self.assertEqual(res, {})
+
+    @mock.patch("contacts_sources.http_post_json")
+    def test_bon_quartier_mauvais_nom_ecarte(self, faux_post):
+        """Le cas que le contrôle géographique seul ne voyait pas : le prospect
+        n'a pas de fiche Google, Places renvoie jusqu'à 3 commerces de la même
+        commune (tous 'plausibles' puisque le locationBias les y a concentrés),
+        et le premier voyait son numéro attribué au prospect."""
+        faux_post.return_value = {"places": [{
+            "displayName": {"text": "Boulangerie Martin"},
+            "nationalPhoneNumber": "05 56 99 99 99",
+            "formattedAddress": "8 Cours Victor Hugo, 33000 Bordeaux, France"}]}
+        res = chercher_places("SARL J. DUPONT", "BORDEAUX", "33000",
+                              (44.8378, -0.5792), "CLE")
+        self.assertEqual(res, {})
+
+    @mock.patch("contacts_sources.http_post_json")
+    def test_bon_nom_choisi_parmi_les_resultats(self, faux_post):
+        faux_post.return_value = {"places": [
+            {"displayName": {"text": "Boulangerie Martin"},
+             "nationalPhoneNumber": "05 56 99 99 99",
+             "formattedAddress": "8 Cours Victor Hugo, 33000 Bordeaux, France"},
+            {"displayName": {"text": "Pizza Luigi"},
+             "nationalPhoneNumber": "05 56 12 34 56",
+             "formattedAddress": "12 Rue Sainte-Catherine, 33000 Bordeaux, France"}]}
+        res = chercher_places("PIZZA LUIGI SARL", "BORDEAUX", "33000",
+                              (44.8378, -0.5792), "CLE")
+        self.assertEqual(res["telephone"], "05 56 12 34 56")
+
+    @mock.patch("contacts_sources.http_post_json")
+    def test_sans_display_name_ecarte(self, faux_post):
+        # Champ absent de la réponse : sans nom à comparer, on n'attribue rien.
+        faux_post.return_value = {"places": [{
+            "nationalPhoneNumber": "05 56 12 34 56",
+            "formattedAddress": "12 Rue Sainte-Catherine, 33000 Bordeaux, France"}]}
         res = chercher_places("LE BISTROT", "BORDEAUX", "33000", None, "CLE")
         self.assertEqual(res, {})
 
