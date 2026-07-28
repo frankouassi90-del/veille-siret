@@ -1011,6 +1011,25 @@ def code_postal_de(ligne):
     return m.group(1) if m else ""
 
 
+def tentatives_contact_de(ligne):
+    """Compteur de tentatives d'une fiche, tolérant aux éditions Excel.
+
+    suivi.csv est fait pour être ouvert dans Excel, qui réécrit volontiers
+    '2' en '2.0' — et int('2.0') lève ValueError. La lecture doit donc être
+    robuste des DEUX côtés : le filtre l'était, l'incrément ne l'était pas,
+    si bien qu'une fiche retenue faisait planter l'exécution avant
+    sauver_suivi() et avant tous les exports (la tâche planifiée du jour ne
+    produisait rien, et les contacts trouvés pendant le run étaient perdus).
+    D'où ce point de lecture unique."""
+    brut = str(ligne.get("tentatives_contact") or "").strip()
+    if not brut:
+        return 0
+    try:
+        return max(0, int(float(brut.replace(",", "."))))
+    except (TypeError, ValueError):
+        return 0
+
+
 def candidats_recherche_contact(suivi, aujourd_hui, sirens_prioritaires=None):
     """Fiches éligibles à une recherche de contact.
 
@@ -1031,11 +1050,7 @@ def candidats_recherche_contact(suivi, aujourd_hui, sirens_prioritaires=None):
             continue
         if ligne.get("telephone") or ligne.get("email"):
             continue
-        try:
-            tentatives = int(ligne.get("tentatives_contact") or 0)
-        except ValueError:
-            tentatives = 0
-        if tentatives >= RECHERCHE_CONTACT_MAX_TENTATIVES:
+        if tentatives_contact_de(ligne) >= RECHERCHE_CONTACT_MAX_TENTATIVES:
             continue
         derniere = ligne.get("derniere_recherche_contact") or ""
         if derniere:
@@ -1104,8 +1119,7 @@ def rechercher_contacts(candidats, cle_places, mode_rattrapage, plafond,
         time.sleep(RECHERCHE_CONTACT_PAUSE)
         traitees += 1
         ligne["derniere_recherche_contact"] = aujourd_hui
-        ligne["tentatives_contact"] = str(
-            int(ligne.get("tentatives_contact") or 0) + 1)
+        ligne["tentatives_contact"] = str(tentatives_contact_de(ligne) + 1)
         if resultat:
             if resultat.get("telephone"):
                 ligne["telephone"] = resultat["telephone"]

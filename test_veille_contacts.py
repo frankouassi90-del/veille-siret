@@ -273,6 +273,65 @@ class TestCandidatsRechercheContact(unittest.TestCase):
         self.assertEqual(res, [])
 
 
+class TestTentativesContactDe(unittest.TestCase):
+    """suivi.csv est fait pour être ouvert dans Excel : la lecture du compteur
+    doit survivre à ce qu'Excel réécrit."""
+
+    def test_entier(self):
+        self.assertEqual(v.tentatives_contact_de({"tentatives_contact": "3"}), 3)
+
+    def test_vide(self):
+        self.assertEqual(v.tentatives_contact_de({"tentatives_contact": ""}), 0)
+
+    def test_champ_absent(self):
+        self.assertEqual(v.tentatives_contact_de({}), 0)
+
+    def test_decimal_excel(self):
+        # Une simple ouverture/enregistrement dans Excel suffit à écrire '2.0'.
+        self.assertEqual(v.tentatives_contact_de({"tentatives_contact": "2.0"}), 2)
+
+    def test_decimal_virgule(self):
+        self.assertEqual(v.tentatives_contact_de({"tentatives_contact": "2,0"}), 2)
+
+    def test_espaces(self):
+        self.assertEqual(v.tentatives_contact_de({"tentatives_contact": " 4 "}), 4)
+
+    def test_illisible(self):
+        self.assertEqual(v.tentatives_contact_de({"tentatives_contact": "beaucoup"}), 0)
+
+    def test_negatif_ramene_a_zero(self):
+        self.assertEqual(v.tentatives_contact_de({"tentatives_contact": "-3"}), 0)
+
+
+class TestCompteurNonEntier(unittest.TestCase):
+    """Régression : tentatives_contact='2.0' passait le filtre (protégé par
+    except ValueError) puis faisait planter rechercher_contacts (conversion
+    non protégée), donc toute l'exécution — avant sauver_suivi et avant tous
+    les exports."""
+
+    def setUp(self):
+        patcheur = mock.patch.object(v.time, "sleep")
+        patcheur.start()
+        self.addCleanup(patcheur.stop)
+
+    def test_filtre_et_increment_coherents(self):
+        suivi = {"1": {"siren": "1", "statut": "a_contacter", "telephone": "",
+                       "email": "", "tentatives_contact": "2.0",
+                       "derniere_recherche_contact": ""}}
+        candidats = v.candidats_recherche_contact(suivi, date(2026, 7, 27))
+        self.assertEqual(len(candidats), 1)  # retenue, comme avant
+        with mock.patch.object(v, "chercher_places", return_value={}), \
+                mock.patch.object(v, "chercher_osm", return_value={}):
+            v.rechercher_contacts(candidats, "CLE", False, 10)  # ne plante plus
+        self.assertEqual(suivi["1"]["tentatives_contact"], "3")
+
+    def test_compteur_decimal_epuise_ecarte(self):
+        suivi = {"1": {"siren": "1", "statut": "a_contacter", "telephone": "",
+                       "email": "", "tentatives_contact": "6.0",
+                       "derniere_recherche_contact": ""}}
+        self.assertEqual(v.candidats_recherche_contact(suivi, date(2026, 7, 27)), [])
+
+
 class TestPrioriteAuxProspectsDuJour(unittest.TestCase):
     """Le backlog réel compte 3 914 fiches pour un plafond de 100 : sans
     priorité explicite, les prospects du jour — ajoutés en fin de dict — ne
