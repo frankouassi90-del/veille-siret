@@ -1378,6 +1378,7 @@ def main():
             "naf", "naf_libelle",
             "activite_declaree", "adresse_siege", "adresse_bodacc", "commune",
             "tournee", "distance_km", "dirigeant", "dirigeants_rne",
+            "telephone", "email",
             "date_creation", "date_immatriculation",
             "date_parution", "score", "qualite_contact", "recommandation", "statut_suivi",
             "score_detail", "recherche_contact", "annuaire_url", "url_bodacc"]
@@ -1410,6 +1411,11 @@ def main():
 
     f1 = export(f"extraction_brute_{tag}.csv", filtres)
 
+    if contacts_trouves:
+        chemin = export_contacts_trouves(out, tag, contacts_trouves,
+                                         prefixe="contacts_places")
+        print(f"      {len(contacts_trouves)} contact(s) trouvé(s) -> {chemin}")
+
     # Checklist : nouveaux prospects du jour + fiches complétées par le rattrapage,
     # en excluant tout ce qui a déjà été traité (statut != a_contacter dans suivi.csv).
     def a_prospecter(p):
@@ -1432,7 +1438,8 @@ def main():
     with open(f4, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f, delimiter=";")
         w.writerow(["Tournée", "Étape", "Score", "Entreprise", "Activité",
-                    "Adresse", "Distance centre (km)", "Dirigeant", "Itinéraire Maps"])
+                    "Adresse", "Distance centre (km)", "Dirigeant",
+                    "Téléphone", "Itinéraire Maps"])
         # tournées les plus prometteuses d'abord (meilleur score, puis nombre d'arrêts)
         for nom, groupe in sorted(groupes.items(),
                                   key=lambda kv: (max(p["score"] for p in kv[1]), len(kv[1])),
@@ -1446,6 +1453,7 @@ def main():
                             p.get("adresse_siege") or p.get("adresse_bodacc", ""),
                             p.get("distance_km", ""),
                             p.get("dirigeant") or p.get("dirigeants_rne", ""),
+                            p.get("telephone", ""),
                             lien if i == 1 else ""])
             w.writerow([])
 

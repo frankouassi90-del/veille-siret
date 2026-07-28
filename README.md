@@ -178,6 +178,51 @@ connues**, et pas déjà sondés dans les 7 derniers jours. Les coordonnées tro
 écrites définitivement dans `suivi.csv` (colonnes `telephone`, `email`, `site`) et
 listées dans `contacts_trouves_[DATE].csv`.
 
+## Recherche de contact avant visite
+
+La repasse ci-dessus sonde le site web du prospect — inutile pendant les
+premières semaines, où l'entreprise n'en a pas encore. Cette étape-ci
+interroge deux sources qui, elles, existent tôt : la fiche Google Business
+et OpenStreetMap.
+
+Elle tourne automatiquement à chaque collecte, dès la détection, et retente
+les fiches restées sans contact tous les 5 jours (6 tentatives maximum).
+
+```bash
+# Désactiver (déjà le cas sur le profil national)
+python veille_prospection.py --sans-recherche-contact
+
+# Traiter un stock existant sans relancer de collecte
+python veille_prospection.py --profil resto-na --rattrapage-contacts --max-recherche-contact 4000
+```
+
+| Option | Effet |
+|---|---|
+| `--sans-recherche-contact` | désactive complètement l'étape |
+| `--max-recherche-contact N` | nombre de fiches traitées par exécution (défaut 100) |
+| `--rattrapage-contacts` | traite le stock du profil, sans collecte |
+
+**Mode rattrapage.** Sur un backlog de plusieurs milliers de fiches, OSM est
+interrogé en premier et Google Places ne traite que ses échecs : OSM est
+gratuit et sans plafond, chaque appel Places évité est du budget préservé.
+Le traitement géocode d'abord les adresses via la Base Adresse Nationale,
+puis persiste `suivi.csv` toutes les 50 fiches — une interruption ne fait
+rien perdre, la relance reprend où elle s'était arrêtée.
+
+**Clé Google Places.** À coller dans `google_places_cle.txt` (ou la variable
+`GOOGLE_PLACES_API_KEY`). Sans elle, tout fonctionne avec OSM seul, à
+couverture réduite — utile pour évaluer l'apport d'OSM avant d'ouvrir un
+compte Google Cloud. Attention : contrairement à Sirene, Google exige une
+carte bancaire même dans le quota gratuit. **Vérifier l'enveloppe gratuite
+mensuelle du SKU Text Search (New) et plafonner le quota dans la console
+Google Cloud avant tout rattrapage** — un plafond côté script ne protège pas
+d'une boucle involontaire.
+
+**Périmètre.** Seules sont collectées les coordonnées qu'une entreprise a
+publiées comme moyen d'être contactée. Pas de scraping LinkedIn/Facebook
+(contraire à leurs CGU), pas de numéro personnel de dirigeant, pas de
+coordonnée de tiers non prospect.
+
 ## Tournées terrain
 
 Chaque exécution produit `tournees_[DATE].csv` : la checklist regroupée
@@ -203,6 +248,9 @@ conservé et classé « Non géolocalisé ».
   dans Excel (`a_contacter` / `vu` / `relance` / `client` / `non_interesse`) — tes
   statuts sont préservés à chaque exécution. La checklist quotidienne n'affiche que les
   **nouveaux** prospects et les fiches complétées par rattrapage, jamais ceux déjà traités.
+  Colonnes alimentées par la recherche de contact (voir section dédiée) : `telephone`
+  (numéro trouvé, toutes sources confondues), `source_contact` (`google_places` / `osm`)
+  et `tentatives_contact` (compteur, 6 maximum avant abandon).
 - **`rattrapage.json`** — l'API Recherche d'Entreprises a 2-3 jours de retard sur BODACC :
   les SIREN introuvables le jour J sont re-tentés automatiquement à chaque exécution
   (10 tentatives max). Quand la fiche arrive (NAF, SIRET…), le prospect réapparaît
