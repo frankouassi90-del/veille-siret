@@ -418,8 +418,16 @@ def distance_km(lat1, lon1, lat2, lon2):
     return 2 * r * math.asin(math.sqrt(a))
 
 
-def geocoder(adresse):
-    """Adresse -> (lat, lon) via la Base Adresse Nationale (gratuite, sans clé)."""
+def geocoder_detail(adresse):
+    """Adresse -> (lat, lon, type, score) via la Base Adresse Nationale.
+
+    `type` est la précision annoncée par la BAN : 'housenumber' (numéro exact),
+    'street' (voie), 'locality' (lieu-dit) ou 'municipality' (centroïde de
+    commune, souvent la mairie). `score` va de 0 à 1.
+
+    La BAN répond presque toujours quelque chose, même à une adresse fausse :
+    c'est pour ça que la précision doit remonter jusqu'à l'appelant.
+    Retourne None si elle ne renvoie rien d'exploitable."""
     if not adresse or not adresse.strip():
         return None
     params = urllib.parse.urlencode({"q": adresse.strip(), "limit": 1})
@@ -427,8 +435,51 @@ def geocoder(adresse):
     for f in (data or {}).get("features", []):
         coords = (f.get("geometry") or {}).get("coordinates") or []
         if len(coords) == 2:
-            return coords[1], coords[0]  # BAN renvoie [lon, lat]
+            props = f.get("properties") or {}
+            try:
+                score = float(props.get("score") or 0)
+            except (TypeError, ValueError):
+                score = 0.0
+            # BAN renvoie [lon, lat]
+            return coords[1], coords[0], (props.get("type") or ""), score
     return None
+
+
+def geocoder(adresse):
+    """Adresse -> (lat, lon) via la Base Adresse Nationale (gratuite, sans clé).
+
+    Renvoie le meilleur point quelle que soit sa précision : un centroïde de
+    commune convient à ses appelants (resoudre_centre et le géocodage du mode
+    terrain) qui n'en tirent que des distances. Pour une position de local,
+    utiliser geocoder_local()."""
+    detail = geocoder_detail(adresse)
+    return (detail[0], detail[1]) if detail else None
+
+
+# Précision minimale pour dire « c'est la position du local » plutôt que
+# « c'est quelque part dans cette commune ». Constaté en direct sur la BAN :
+#   'LE BOURG 33540 SAUVETERRE DE GUYENNE'    -> municipality, score 0.64
+#   'ZZZZ RUE QUI NEXISTE PAS 33000 BORDEAUX' -> street, score 0.46,
+#                                                label 'Rue Paul Louis Lande'
+# Le premier est un centroïde, le second une rue sans rapport : ni l'un ni
+# l'autre ne doit devenir latitude/longitude d'une fiche.
+BAN_TYPES_LOCAL = ("housenumber", "street")
+BAN_SCORE_MIN_LOCAL = 0.6
+
+
+def geocoder_local(adresse):
+    """Adresse -> ((lat, lon), precis) : `precis` dit si c'est bien un local.
+
+    precis=True  : position exploitable comme adresse du commerce (rayon OSM).
+    precis=False : point approximatif, bon tout au plus comme biais de
+                   recherche — jamais à persister dans latitude/longitude.
+    Retourne (None, False) si la BAN ne répond rien."""
+    detail = geocoder_detail(adresse)
+    if not detail:
+        return None, False
+    lat, lon, type_ban, score = detail
+    precis = type_ban in BAN_TYPES_LOCAL and score >= BAN_SCORE_MIN_LOCAL
+    return (lat, lon), precis
 
 
 def geocoder_suivi(candidats, pause=0.1):
@@ -439,32 +490,36 @@ def geocoder_suivi(candidats, pause=0.1):
     geocoder(), et --max-enrichissement 0 supprime l'autre source de
     coordonnées. Les 3 910 fiches d'archives du 2026-07-27 sont dans ce cas.
 
-    Seule une adresse complète résolue est persistée : latitude/longitude
-    signifient toujours 'position du local'. Une commune seule ne donne qu'un
-    centroïde, qui peut être à des kilomètres du commerce — il est conservé en
-    mémoire sous _biais_approx pour le seul locationBias de Places, jamais
-    écrit dans suivi.csv (une exécution ultérieure le prendrait pour une
-    position exacte et le passerait au rayon OSM de 500 m).
+    Seule une position de local est persistée : latitude/longitude signifient
+    toujours 'position du local'. Tout point approximatif — centroïde de
+    commune, ou voie remontée faute de mieux par la BAN sur une adresse
+    illisible — est conservé en mémoire sous _biais_approx pour le seul
+    locationBias de Places, jamais écrit dans suivi.csv (une exécution
+    ultérieure le prendrait pour une position exacte et le passerait au rayon
+    OSM de 500 m, qui chercherait alors autour de la mairie ou d'une rue sans
+    rapport).
 
     Retourne le nombre de fiches géocodées précisément."""
     geocodes = 0
     for ligne in candidats:
         if position(ligne):
             continue
+        approx = None
         adresse = (ligne.get("adresse_siege") or "").strip()
         if adresse:
-            point = geocoder(adresse)
-            if point:
+            point, precis = geocoder_local(adresse)
+            time.sleep(pause)
+            if precis:
                 ligne["latitude"], ligne["longitude"] = point
                 geocodes += 1
-                time.sleep(pause)
                 continue
+            approx = point  # la BAN a répondu, mais pas une position de local
         commune = (ligne.get("commune") or "").strip()
-        if commune:
-            point = geocoder(commune)
-            if point:
-                ligne["_biais_approx"] = point
+        if approx is None and commune:
+            approx = geocoder(commune)
             time.sleep(pause)
+        if approx:
+            ligne["_biais_approx"] = approx
     return geocodes
 
 

@@ -110,10 +110,59 @@ class TestCompleterFicheSuivi(unittest.TestCase):
         self.assertEqual(existant["commune"], "BORDEAUX")
 
 
+class TestGeocoderPrecision(unittest.TestCase):
+    """La BAN répond presque toujours quelque chose, même à une adresse fausse.
+    Distinguer 'position du local' de 'quelque part dans cette commune' est ce
+    qui empêche le rayon OSM de 500 m de chercher autour de la mairie."""
+
+    @mock.patch.object(v, "geocoder_detail")
+    def test_numero_exact_est_precis(self, faux_detail):
+        faux_detail.return_value = (44.8378, -0.5792, "housenumber", 0.93)
+        self.assertEqual(v.geocoder_local("2 RUE GAMBETTA 33200 BORDEAUX"),
+                         ((44.8378, -0.5792), True))
+
+    @mock.patch.object(v, "geocoder_detail")
+    def test_voie_bien_notee_est_precise(self, faux_detail):
+        faux_detail.return_value = (44.8378, -0.5792, "street", 0.82)
+        self.assertTrue(v.geocoder_local("RUE GAMBETTA 33200 BORDEAUX")[1])
+
+    @mock.patch.object(v, "geocoder_detail")
+    def test_centroide_de_commune_rejete(self, faux_detail):
+        # Cas réel : 'LE BOURG 33540 SAUVETERRE DE GUYENNE'
+        faux_detail.return_value = (44.69, -0.08, "municipality", 0.64)
+        point, precis = v.geocoder_local("LE BOURG 33540 SAUVETERRE DE GUYENNE")
+        self.assertFalse(precis)
+        self.assertEqual(point, (44.69, -0.08))  # exploitable en biais seul
+
+    @mock.patch.object(v, "geocoder_detail")
+    def test_voie_sans_rapport_rejetee(self, faux_detail):
+        """Cas réel : 'ZZZZ RUE QUI NEXISTE PAS 33000 BORDEAUX' remonte
+        'Rue Paul Louis Lande' — type='street' mais score 0.46."""
+        faux_detail.return_value = (44.83, -0.57, "street", 0.46)
+        self.assertFalse(v.geocoder_local("ZZZZ RUE QUI NEXISTE PAS 33000 BORDEAUX")[1])
+
+    @mock.patch.object(v, "geocoder_detail")
+    def test_ban_muette(self, faux_detail):
+        faux_detail.return_value = None
+        self.assertEqual(v.geocoder_local("X"), (None, False))
+
+    @mock.patch.object(v, "geocoder_detail")
+    def test_geocoder_accepte_toujours_le_centroide(self, faux_detail):
+        """Contrat inchangé pour resoudre_centre() et le mode terrain : eux
+        calculent des distances, un centroïde de commune leur convient."""
+        faux_detail.return_value = (44.8378, -0.5792, "municipality", 0.64)
+        self.assertEqual(v.geocoder("BORDEAUX"), (44.8378, -0.5792))
+
+    @mock.patch.object(v, "geocoder_detail")
+    def test_geocoder_muet_si_ban_muette(self, faux_detail):
+        faux_detail.return_value = None
+        self.assertIsNone(v.geocoder("X"))
+
+
 class TestGeocoderSuivi(unittest.TestCase):
-    @mock.patch.object(v, "geocoder")
-    def test_adresse_resolue_est_persistee(self, faux_geo):
-        faux_geo.return_value = (44.8378, -0.5792)
+    @mock.patch.object(v, "geocoder_detail")
+    def test_adresse_resolue_est_persistee(self, faux_detail):
+        faux_detail.return_value = (44.8378, -0.5792, "housenumber", 0.93)
         lignes = [{"adresse_siege": "2 RUE GAMBETTA 33200 BORDEAUX",
                    "commune": "BORDEAUX"}]
         n = v.geocoder_suivi(lignes, pause=0)
@@ -121,30 +170,66 @@ class TestGeocoderSuivi(unittest.TestCase):
         self.assertEqual(lignes[0]["latitude"], 44.8378)
         self.assertEqual(lignes[0]["longitude"], -0.5792)
 
-    @mock.patch.object(v, "geocoder")
-    def test_fiche_deja_geocodee_ignoree(self, faux_geo):
+    @mock.patch.object(v, "geocoder_detail")
+    def test_fiche_deja_geocodee_ignoree(self, faux_detail):
         lignes = [{"adresse_siege": "X", "latitude": "44.8", "longitude": "-0.5"}]
         self.assertEqual(v.geocoder_suivi(lignes, pause=0), 0)
-        faux_geo.assert_not_called()
+        faux_detail.assert_not_called()
 
-    @mock.patch.object(v, "geocoder")
-    def test_repli_commune_non_persiste(self, faux_geo):
-        """Une adresse non résolue retombe sur le centroïde de commune, qui
-        sert de biais Places en mémoire mais n'est JAMAIS écrit dans
-        latitude/longitude — sinon OSM l'utiliserait comme position de local."""
-        faux_geo.side_effect = [None, (44.8378, -0.5792)]
-        lignes = [{"adresse_siege": "ADRESSE ILLISIBLE", "commune": "BORDEAUX"}]
+    @mock.patch.object(v, "geocoder_detail")
+    def test_adresse_imprecise_non_persistee(self, faux_detail):
+        """Une adresse sans type de voie ('LE BOURG ...') remonte le centroïde
+        de la commune. Il sert de biais Places en mémoire mais n'est JAMAIS
+        écrit dans latitude/longitude — sinon l'exécution suivante le prendrait
+        pour la position du local et OSM chercherait dans 500 m autour de la
+        mairie. 180 des 3 914 fiches réelles sont dans ce cas."""
+        faux_detail.return_value = (44.69, -0.08, "municipality", 0.64)
+        lignes = [{"adresse_siege": "LE BOURG 33540 SAUVETERRE DE GUYENNE",
+                   "commune": "SAUVETERRE DE GUYENNE"}]
+        n = v.geocoder_suivi(lignes, pause=0)
+        self.assertEqual(n, 0)
+        self.assertNotIn("latitude", lignes[0])
+        self.assertEqual(lignes[0]["_biais_approx"], (44.69, -0.08))
+        # Le point approximatif vient de l'adresse : pas de 2e appel BAN.
+        self.assertEqual(faux_detail.call_count, 1)
+
+    @mock.patch.object(v, "geocoder_detail")
+    def test_voie_sans_rapport_non_persistee(self, faux_detail):
+        """Pire cas : une adresse introuvable remonte une rue réelle de la
+        bonne commune (score 0.46). Elle ne doit pas devenir la position du
+        local, sinon OSM sonde un quartier au hasard et rend son numéro."""
+        faux_detail.return_value = (44.83, -0.57, "street", 0.46)
+        lignes = [{"adresse_siege": "ZZZZ RUE QUI NEXISTE PAS 33000 BORDEAUX",
+                   "commune": "BORDEAUX"}]
+        self.assertEqual(v.geocoder_suivi(lignes, pause=0), 0)
+        self.assertNotIn("latitude", lignes[0])
+        self.assertEqual(lignes[0]["_biais_approx"], (44.83, -0.57))
+
+    @mock.patch.object(v, "geocoder_detail")
+    def test_adresse_vide_repli_sur_la_commune(self, faux_detail):
+        """Fiche sans adresse mais avec commune : le centroïde communal sert de
+        biais, et surtout n'est pas persisté."""
+        faux_detail.return_value = (44.8378, -0.5792, "municipality", 0.85)
+        lignes = [{"adresse_siege": "", "commune": "BORDEAUX"}]
         n = v.geocoder_suivi(lignes, pause=0)
         self.assertEqual(n, 0)
         self.assertNotIn("latitude", lignes[0])
         self.assertEqual(lignes[0]["_biais_approx"], (44.8378, -0.5792))
+        faux_detail.assert_called_once_with("BORDEAUX")
 
-    @mock.patch.object(v, "geocoder")
-    def test_sans_adresse_ni_commune(self, faux_geo):
-        faux_geo.return_value = None
+    @mock.patch.object(v, "geocoder_detail")
+    def test_ban_muette_sur_l_adresse_repli_sur_la_commune(self, faux_detail):
+        faux_detail.side_effect = [None, (44.8378, -0.5792, "municipality", 0.85)]
+        lignes = [{"adresse_siege": "ADRESSE ILLISIBLE", "commune": "BORDEAUX"}]
+        self.assertEqual(v.geocoder_suivi(lignes, pause=0), 0)
+        self.assertEqual(lignes[0]["_biais_approx"], (44.8378, -0.5792))
+
+    @mock.patch.object(v, "geocoder_detail")
+    def test_sans_adresse_ni_commune(self, faux_detail):
+        faux_detail.return_value = None
         lignes = [{"adresse_siege": "", "commune": ""}]
         self.assertEqual(v.geocoder_suivi(lignes, pause=0), 0)
-        faux_geo.assert_not_called()
+        faux_detail.assert_not_called()
 
 
 class TestCandidatsRechercheContact(unittest.TestCase):
