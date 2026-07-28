@@ -544,7 +544,8 @@ class TestRechercherContacts(unittest.TestCase):
     @mock.patch.object(v, "chercher_places")
     def test_sauvegarde_periodique(self, faux_places, faux_osm):
         """Un rattrapage de plusieurs milliers de fiches doit persister en
-        cours de route : une interruption ne doit pas perdre le travail fait."""
+        cours de route : une interruption ne doit coûter au pire que les
+        fiches traitées depuis la dernière sauvegarde."""
         faux_places.return_value, faux_osm.return_value = {}, {}
         appels = []
         lignes = [self._ligne() for _ in range(100)]
