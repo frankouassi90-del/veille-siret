@@ -109,5 +109,42 @@ class TestCompleterFicheSuivi(unittest.TestCase):
         self.assertEqual(existant["commune"], "BORDEAUX")
 
 
+class TestGeocoderSuivi(unittest.TestCase):
+    @mock.patch.object(v, "geocoder")
+    def test_adresse_resolue_est_persistee(self, faux_geo):
+        faux_geo.return_value = (44.8378, -0.5792)
+        lignes = [{"adresse_siege": "2 RUE GAMBETTA 33200 BORDEAUX",
+                   "commune": "BORDEAUX"}]
+        n = v.geocoder_suivi(lignes, pause=0)
+        self.assertEqual(n, 1)
+        self.assertEqual(lignes[0]["latitude"], 44.8378)
+        self.assertEqual(lignes[0]["longitude"], -0.5792)
+
+    @mock.patch.object(v, "geocoder")
+    def test_fiche_deja_geocodee_ignoree(self, faux_geo):
+        lignes = [{"adresse_siege": "X", "latitude": "44.8", "longitude": "-0.5"}]
+        self.assertEqual(v.geocoder_suivi(lignes, pause=0), 0)
+        faux_geo.assert_not_called()
+
+    @mock.patch.object(v, "geocoder")
+    def test_repli_commune_non_persiste(self, faux_geo):
+        """Une adresse non résolue retombe sur le centroïde de commune, qui
+        sert de biais Places en mémoire mais n'est JAMAIS écrit dans
+        latitude/longitude — sinon OSM l'utiliserait comme position de local."""
+        faux_geo.side_effect = [None, (44.8378, -0.5792)]
+        lignes = [{"adresse_siege": "ADRESSE ILLISIBLE", "commune": "BORDEAUX"}]
+        n = v.geocoder_suivi(lignes, pause=0)
+        self.assertEqual(n, 0)
+        self.assertNotIn("latitude", lignes[0])
+        self.assertEqual(lignes[0]["_biais_approx"], (44.8378, -0.5792))
+
+    @mock.patch.object(v, "geocoder")
+    def test_sans_adresse_ni_commune(self, faux_geo):
+        faux_geo.return_value = None
+        lignes = [{"adresse_siege": "", "commune": ""}]
+        self.assertEqual(v.geocoder_suivi(lignes, pause=0), 0)
+        faux_geo.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

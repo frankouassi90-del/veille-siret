@@ -423,6 +423,43 @@ def geocoder(adresse):
     return None
 
 
+def geocoder_suivi(candidats, pause=0.1):
+    """Renseigne latitude/longitude des fiches de suivi qui n'en ont pas.
+
+    Nécessaire avant toute recherche de contact sur un backlog : une collecte
+    lancée hors mode terrain (ni --rayon ni --centre) n'appelle jamais
+    geocoder(), et --max-enrichissement 0 supprime l'autre source de
+    coordonnées. Les 3 910 fiches d'archives du 2026-07-27 sont dans ce cas.
+
+    Seule une adresse complète résolue est persistée : latitude/longitude
+    signifient toujours 'position du local'. Une commune seule ne donne qu'un
+    centroïde, qui peut être à des kilomètres du commerce — il est conservé en
+    mémoire sous _biais_approx pour le seul locationBias de Places, jamais
+    écrit dans suivi.csv (une exécution ultérieure le prendrait pour une
+    position exacte et le passerait au rayon OSM de 500 m).
+
+    Retourne le nombre de fiches géocodées précisément."""
+    geocodes = 0
+    for ligne in candidats:
+        if position(ligne):
+            continue
+        adresse = (ligne.get("adresse_siege") or "").strip()
+        if adresse:
+            point = geocoder(adresse)
+            if point:
+                ligne["latitude"], ligne["longitude"] = point
+                geocodes += 1
+                time.sleep(pause)
+                continue
+        commune = (ligne.get("commune") or "").strip()
+        if commune:
+            point = geocoder(commune)
+            if point:
+                ligne["_biais_approx"] = point
+            time.sleep(pause)
+    return geocodes
+
+
 def resoudre_centre(valeur):
     """--centre accepte 'lat,lon' ou un nom de lieu ('Bordeaux', '33000 Libourne')."""
     if not valeur:
