@@ -4,6 +4,7 @@
 import csv
 import tempfile
 import unittest
+from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -144,6 +145,152 @@ class TestGeocoderSuivi(unittest.TestCase):
         lignes = [{"adresse_siege": "", "commune": ""}]
         self.assertEqual(v.geocoder_suivi(lignes, pause=0), 0)
         faux_geo.assert_not_called()
+
+
+class TestCandidatsRechercheContact(unittest.TestCase):
+    def setUp(self):
+        self.aujourd_hui = date(2026, 7, 27)
+
+    def _suivi(self, **surcharges):
+        base = {"siren": "1", "statut": "a_contacter", "telephone": "", "email": "",
+                "tentatives_contact": "", "derniere_recherche_contact": ""}
+        base.update(surcharges)
+        return {"1": base}
+
+    def test_fiche_neuve_retenue(self):
+        res = v.candidats_recherche_contact(self._suivi(), self.aujourd_hui)
+        self.assertEqual(len(res), 1)
+
+    def test_statut_travaille_ecarte(self):
+        res = v.candidats_recherche_contact(self._suivi(statut="vu"), self.aujourd_hui)
+        self.assertEqual(res, [])
+
+    def test_contact_deja_connu_ecarte(self):
+        res = v.candidats_recherche_contact(
+            self._suivi(telephone="05 56 12 34 56"), self.aujourd_hui)
+        self.assertEqual(res, [])
+
+    def test_cooldown_non_ecoule_ecarte(self):
+        hier = (self.aujourd_hui - timedelta(days=1)).isoformat()
+        res = v.candidats_recherche_contact(
+            self._suivi(derniere_recherche_contact=hier), self.aujourd_hui)
+        self.assertEqual(res, [])
+
+    def test_cooldown_ecoule_retenu(self):
+        vieux = (self.aujourd_hui - timedelta(days=6)).isoformat()
+        res = v.candidats_recherche_contact(
+            self._suivi(derniere_recherche_contact=vieux), self.aujourd_hui)
+        self.assertEqual(len(res), 1)
+
+    def test_tentatives_epuisees_ecarte(self):
+        res = v.candidats_recherche_contact(
+            self._suivi(tentatives_contact="6"), self.aujourd_hui)
+        self.assertEqual(res, [])
+
+
+class TestRechercherContacts(unittest.TestCase):
+    def setUp(self):
+        # RECHERCHE_CONTACT_PAUSE vaut 1 s en production : sans ce patch, le
+        # test de sauvegarde périodique (100 fiches x 2 sources) durerait
+        # plus de trois minutes.
+        patcheur = mock.patch.object(v.time, "sleep")
+        patcheur.start()
+        self.addCleanup(patcheur.stop)
+
+    def _ligne(self):
+        return {"siren": "1", "nom": "LE BISTROT", "commune": "BORDEAUX",
+                "adresse_siege": "2 RUE GAMBETTA 33200 BORDEAUX",
+                "latitude": "44.8378", "longitude": "-0.5792",
+                "telephone": "", "email": "", "site": "", "tentatives_contact": ""}
+
+    @mock.patch.object(v, "chercher_osm")
+    @mock.patch.object(v, "chercher_places")
+    def test_flux_quotidien_places_en_premier(self, faux_places, faux_osm):
+        faux_places.return_value = {"telephone": "05 56 12 34 56", "site": ""}
+        ligne = self._ligne()
+        trouves = v.rechercher_contacts([ligne], "CLE", False, 100)
+        self.assertEqual(len(trouves), 1)
+        self.assertEqual(ligne["telephone"], "05 56 12 34 56")
+        self.assertEqual(ligne["source_contact"], "google_places")
+        faux_osm.assert_not_called()
+
+    @mock.patch.object(v, "chercher_osm")
+    @mock.patch.object(v, "chercher_places")
+    def test_rattrapage_osm_en_premier(self, faux_places, faux_osm):
+        faux_osm.return_value = {"telephone": "05 56 12 34 56", "site": ""}
+        ligne = self._ligne()
+        v.rechercher_contacts([ligne], "CLE", True, 100)
+        self.assertEqual(ligne["source_contact"], "osm")
+        faux_places.assert_not_called()
+
+    @mock.patch.object(v, "chercher_osm")
+    @mock.patch.object(v, "chercher_places")
+    def test_repli_sur_seconde_source(self, faux_places, faux_osm):
+        faux_places.return_value = {}
+        faux_osm.return_value = {"telephone": "05 56 12 34 56", "site": ""}
+        ligne = self._ligne()
+        v.rechercher_contacts([ligne], "CLE", False, 100)
+        self.assertEqual(ligne["source_contact"], "osm")
+
+    @mock.patch.object(v, "chercher_osm")
+    @mock.patch.object(v, "chercher_places")
+    def test_echec_incremente_les_tentatives(self, faux_places, faux_osm):
+        faux_places.return_value, faux_osm.return_value = {}, {}
+        ligne = self._ligne()
+        trouves = v.rechercher_contacts([ligne], "CLE", False, 100)
+        self.assertEqual(trouves, [])
+        self.assertEqual(ligne["tentatives_contact"], "1")
+        self.assertEqual(ligne["derniere_recherche_contact"],
+                         date.today().isoformat())
+
+    @mock.patch.object(v, "chercher_osm")
+    @mock.patch.object(v, "chercher_places")
+    def test_plafond_respecte(self, faux_places, faux_osm):
+        faux_places.return_value, faux_osm.return_value = {}, {}
+        lignes = [self._ligne() for _ in range(5)]
+        v.rechercher_contacts(lignes, "CLE", False, 2)
+        traitees = [l for l in lignes if l.get("derniere_recherche_contact")]
+        self.assertEqual(len(traitees), 2)
+
+    @mock.patch.object(v, "chercher_osm")
+    @mock.patch.object(v, "chercher_places")
+    def test_sans_cle_places_seul_osm(self, faux_places, faux_osm):
+        faux_osm.return_value = {}
+        v.rechercher_contacts([self._ligne()], "", False, 100)
+        faux_places.assert_not_called()
+        faux_osm.assert_called_once()
+
+    @mock.patch.object(v, "chercher_osm")
+    @mock.patch.object(v, "chercher_places")
+    def test_site_existant_non_ecrase(self, faux_places, faux_osm):
+        faux_places.return_value = {"telephone": "05 56 12 34 56",
+                                    "site": "https://trouve.fr"}
+        ligne = self._ligne()
+        ligne["site"] = "https://deja-connu.fr"
+        v.rechercher_contacts([ligne], "CLE", False, 100)
+        self.assertEqual(ligne["site"], "https://deja-connu.fr")
+
+    @mock.patch.object(v, "chercher_osm")
+    @mock.patch.object(v, "chercher_places")
+    def test_sauvegarde_periodique(self, faux_places, faux_osm):
+        """Un rattrapage de plusieurs milliers de fiches doit persister en
+        cours de route : une interruption ne doit pas perdre le travail fait."""
+        faux_places.return_value, faux_osm.return_value = {}, {}
+        appels = []
+        lignes = [self._ligne() for _ in range(100)]
+        v.rechercher_contacts(lignes, "CLE", True, 1000,
+                              sauvegarde=lambda: appels.append(1))
+        self.assertEqual(len(appels), 2)  # tous les 50
+
+
+class TestCodePostalDe(unittest.TestCase):
+    def test_extrait_du_siege(self):
+        self.assertEqual(
+            v.code_postal_de({"adresse_siege": "2 RUE GAMBETTA 33200 BORDEAUX"}),
+            "33200")
+
+    def test_absent(self):
+        self.assertEqual(v.code_postal_de({"adresse_siege": "RUE SANS NUMERO"}), "")
 
 
 if __name__ == "__main__":
