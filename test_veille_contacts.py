@@ -308,5 +308,27 @@ class TestCodePostalDe(unittest.TestCase):
         self.assertEqual(v.code_postal_de({"adresse_siege": "RUE SANS NUMERO"}), "")
 
 
+class TestFlagsCli(unittest.TestCase):
+    def _parse(self, argv):
+        with mock.patch("sys.argv", ["veille_prospection.py"] + argv):
+            return v.construire_parser().parse_args()
+
+    def test_defaut_recherche_active(self):
+        args = self._parse([])
+        self.assertFalse(args.sans_recherche_contact)
+        self.assertEqual(args.max_recherche_contact, 100)
+        self.assertFalse(args.rattrapage_contacts)
+
+    def test_desactivation(self):
+        self.assertTrue(self._parse(["--sans-recherche-contact"]).sans_recherche_contact)
+
+    def test_plafond_releve(self):
+        args = self._parse(["--max-recherche-contact", "4000"])
+        self.assertEqual(args.max_recherche_contact, 4000)
+
+    def test_mode_rattrapage(self):
+        self.assertTrue(self._parse(["--rattrapage-contacts"]).rattrapage_contacts)
+
+
 if __name__ == "__main__":
     unittest.main()

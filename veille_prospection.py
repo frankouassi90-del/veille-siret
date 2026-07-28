@@ -45,8 +45,8 @@ from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from contacts_sources import (charger_cle_places, chercher_osm,
-                              chercher_places, normaliser_nom)
+from contacts_sources import (PLACES_CLE_PATH, charger_cle_places,
+                              chercher_osm, chercher_places, normaliser_nom)
 
 BODACC_URL = "https://bodacc-datadila.opendatasoft.com/api/explore/v2.1/catalog/datasets/annonces-commerciales/records"
 RECHERCHE_URL = "https://recherche-entreprises.api.gouv.fr/search"
@@ -866,9 +866,13 @@ def scorer(p, naf_cibles):
     return score, "; ".join(details)
 
 
-def export_contacts_trouves(out, tag, trouves):
-    """Écrit les prospects devenus joignables lors de la repasse."""
-    path = out / f"contacts_trouves_{tag}.csv"
+def export_contacts_trouves(out, tag, trouves, prefixe="contacts_trouves"):
+    """Écrit les prospects devenus joignables.
+
+    prefixe distingue les deux origines : la repasse web garde
+    contacts_trouves_[DATE].csv, la recherche Places/OSM écrit
+    contacts_places_[DATE].csv."""
+    path = out / f"{prefixe}_{tag}.csv"
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f, delimiter=";")
         w.writerow(["SIREN", "Entreprise", "Commune", "Téléphone", "Email",
@@ -901,6 +905,48 @@ def lancer_repasse(args, out, tag):
                   f" {l.get('email', '') or ''}")
     else:
         print("      Aucune nouvelle coordonnée trouvée cette fois.")
+    return len(trouves)
+
+
+def lancer_rattrapage_contacts(args, out, tag):
+    """Traite le stock de fiches sans contact d'un profil, sans collecte.
+
+    Prévu pour les backlogs volumineux : les 3 910 restaurants de
+    Nouvelle-Aquitaine collectés le 2026-07-27 n'ont ni coordonnées ni
+    contact. Compter plus d'une heure — ce n'est pas interactif."""
+    suivi = charger_suivi()
+    if suivi is None:
+        print("  ! suivi.csv illisible — rattrapage annulé.")
+        return 0
+    candidats = candidats_recherche_contact(suivi, date.today())
+    if not candidats:
+        print("      Aucune fiche en attente de contact.")
+        return 0
+    plafond = args.max_recherche_contact
+    print(f"\n[Rattrapage contacts] {len(candidats)} fiche(s) éligible(s), "
+          f"plafond {plafond}.")
+
+    a_geocoder = [l for l in candidats[:plafond] if not position(l)]
+    if a_geocoder:
+        print(f"      Géocodage préalable de {len(a_geocoder)} adresse(s) "
+              "via la Base Adresse Nationale...")
+        geocodes = geocoder_suivi(a_geocoder)
+        print(f"      {geocodes} position(s) résolue(s).")
+        sauver_suivi(suivi)
+
+    cle = charger_cle_places()
+    if not cle:
+        print("      (pas de clé Google Places : OpenStreetMap seul — colle ta clé "
+              f"dans {PLACES_CLE_PATH.name} pour une meilleure couverture)")
+    trouves = rechercher_contacts(candidats, cle, True, plafond,
+                                  sauvegarde=lambda: sauver_suivi(suivi))
+    sauver_suivi(suivi)
+    if trouves:
+        chemin = export_contacts_trouves(out, tag, trouves,
+                                         prefixe="contacts_places")
+        print(f"\n      {len(trouves)} contact(s) trouvé(s) -> {chemin}")
+    else:
+        print("      Aucun contact trouvé cette fois.")
     return len(trouves)
 
 
@@ -1006,7 +1052,7 @@ def rechercher_contacts(candidats, cle_places, mode_rattrapage, plafond,
     return trouves
 
 
-def main():
+def construire_parser():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dept", default="33",
                     help="département(s) : '33', '33,24,40', ou 'FR' pour la France entière")
@@ -1055,7 +1101,17 @@ def main():
                     help=f"âge minimum d'un prospect pour être repassé (défaut {REPASSE_JOURS_DEFAUT})")
     ap.add_argument("--repasse-seule", action="store_true",
                     help="ne faire que la repasse contacts, sans collecte BODACC/Sirene")
-    args = ap.parse_args()
+    ap.add_argument("--sans-recherche-contact", action="store_true",
+                    help="désactive la recherche de contact (Google Places / OpenStreetMap)")
+    ap.add_argument("--max-recherche-contact", type=int, default=RECHERCHE_CONTACT_PLAFOND,
+                    help=f"nombre de fiches traitées par exécution (défaut {RECHERCHE_CONTACT_PLAFOND})")
+    ap.add_argument("--rattrapage-contacts", action="store_true",
+                    help="traite le stock de fiches sans contact du profil, sans collecte")
+    return ap
+
+
+def main():
+    args = construire_parser().parse_args()
     naf_cibles = {c.strip() for c in args.naf.split(",") if c.strip()}
 
     # Cloisonnement par profil : chaque veille garde son propre état et ses exports
@@ -1072,6 +1128,12 @@ def main():
         out = dossier_exports
         out.mkdir(parents=True, exist_ok=True)
         lancer_repasse(args, out, date.today().isoformat())
+        return
+
+    if args.rattrapage_contacts:
+        out = dossier_exports
+        out.mkdir(parents=True, exist_ok=True)
+        lancer_rattrapage_contacts(args, out, date.today().isoformat())
         return
 
     date_min = (date.today() - timedelta(days=args.jours)).isoformat()
@@ -1277,6 +1339,30 @@ def main():
                 "adresse_siege": p.get("adresse_siege") or p.get("adresse_bodacc", ""),
                 "latitude": p.get("latitude", ""), "longitude": p.get("longitude", ""),
             }
+
+    # Recherche de contact : avant la sauvegarde et les exports, pour que le
+    # téléphone trouvé figure dans la checklist et les tournées du jour même.
+    contacts_trouves = []
+    if not args.sans_recherche_contact and suivi_ok:
+        candidats = candidats_recherche_contact(suivi, date.today())
+        if candidats:
+            a_traiter = candidats[:args.max_recherche_contact]
+            print(f"\n[Contacts] Recherche sur {len(a_traiter)} fiche(s) "
+                  f"({len(candidats)} éligible(s))...")
+            sans_position = [l for l in a_traiter if not position(l)]
+            if sans_position:
+                geocoder_suivi(sans_position)
+            contacts_trouves = rechercher_contacts(
+                a_traiter, charger_cle_places(), False,
+                args.max_recherche_contact)
+
+    # Le contact vient d'être écrit dans suivi.csv : le reporter sur les
+    # prospects du jour pour qu'il apparaisse dans les exports.
+    for p in filtres:
+        ligne = suivi.get(p["siren"]) or {}
+        p["telephone"] = ligne.get("telephone", "")
+        p["email"] = ligne.get("email", "")
+
     if suivi_ok:
         purges = purger_suivi(suivi, args.purge_suivi)
         if purges:

@@ -6,5 +6,5 @@ setlocal
 set PY=C:\Users\frank\AppData\Local\hermes\hermes-agent\venv\Scripts\python.exe
 set SCRIPT=%~dp0veille_prospection.py
 
-"%PY%" "%SCRIPT%" --profil national --dept FR --jours 10 --horizon 60 --sans-bodacc --entreprises-seules --max-enrichissement 0 --score-min 0 --purge-suivi 180
+"%PY%" "%SCRIPT%" --profil national --dept FR --jours 10 --horizon 60 --sans-bodacc --entreprises-seules --max-enrichissement 0 --score-min 0 --purge-suivi 180 --sans-recherche-contact
 exit /b %ERRORLEVEL%
