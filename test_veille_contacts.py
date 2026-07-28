@@ -51,5 +51,63 @@ class TestCompatibiliteAscendante(unittest.TestCase):
             self.assertEqual(relu[0]["statut"], "a_contacter")
 
 
+class TestCompleterFicheSuivi(unittest.TestCase):
+    """completer_fiche_suivi() est le mécanisme qui rétro-remplit les fiches
+    existantes (potentiellement des milliers, cf. suivi_resto-na.csv) — une
+    régression ici perdrait des données en silence, d'où la couverture dédiée."""
+
+    def test_valeur_absente_completee(self):
+        # Cas réel : une fiche créée avant l'ajout de ces colonnes n'a même pas
+        # les clés (DictReader ne matérialise que les colonnes du fichier lu).
+        existant = {"siren": "123456789", "statut": "a_contacter"}
+        p = {"adresse_siege": "12 rue de la Paix, Bordeaux",
+             "latitude": 44.84, "longitude": -0.58}
+        v.completer_fiche_suivi(existant, p)
+        self.assertEqual(existant["adresse_siege"], "12 rue de la Paix, Bordeaux")
+        self.assertEqual(existant["latitude"], 44.84)
+        self.assertEqual(existant["longitude"], -0.58)
+
+    def test_valeur_deja_presente_jamais_ecrasee(self):
+        # Garantie centrale : une donnée déjà en place (issue d'une détection
+        # précédente, ou corrigée à la main dans Excel) n'est jamais remplacée.
+        existant = {"siren": "123456789", "statut": "vu",
+                    "adresse_siege": "ADRESSE DEJA CONNUE",
+                    "latitude": "44.0", "longitude": "-0.5"}
+        p = {"adresse_siege": "AUTRE ADRESSE", "latitude": 45.0, "longitude": -1.0}
+        v.completer_fiche_suivi(existant, p)
+        self.assertEqual(existant["adresse_siege"], "ADRESSE DEJA CONNUE")
+        self.assertEqual(existant["latitude"], "44.0")
+        self.assertEqual(existant["longitude"], "-0.5")
+
+    def test_repli_adresse_bodacc(self):
+        # Pas d'adresse_siege côté prospect (API Recherche d'Entreprises muette) :
+        # on se rabat sur l'adresse BODACC, seule disponible pour ce SIREN.
+        existant = {"siren": "123456789", "statut": "a_contacter", "adresse_siege": ""}
+        p = {"adresse_siege": "", "adresse_bodacc": "5 place Pey-Berland, Bordeaux"}
+        v.completer_fiche_suivi(existant, p)
+        self.assertEqual(existant["adresse_siege"], "5 place Pey-Berland, Bordeaux")
+
+    def test_aucune_donnee_ne_modifie_rien(self):
+        existant = {"siren": "123456789", "statut": "a_contacter",
+                    "adresse_siege": "", "latitude": "", "longitude": "",
+                    "naf": "56.10A", "commune": "BORDEAUX"}
+        avant = dict(existant)
+        v.completer_fiche_suivi(existant, {})
+        self.assertEqual(existant, avant)
+
+    def test_ne_touche_pas_aux_autres_champs(self):
+        # statut et naf/commune restent la responsabilité du reste de main() —
+        # completer_fiche_suivi ne doit écrire que les 3 champs qui la concernent.
+        existant = {"siren": "123456789", "statut": "relance", "naf": "56.10A",
+                    "commune": "BORDEAUX", "adresse_siege": "", "latitude": "",
+                    "longitude": ""}
+        p = {"adresse_siege": "1 rue Test", "latitude": 44.8, "longitude": -0.5,
+             "naf": "47.11B", "commune": "MERIGNAC"}
+        v.completer_fiche_suivi(existant, p)
+        self.assertEqual(existant["statut"], "relance")
+        self.assertEqual(existant["naf"], "56.10A")
+        self.assertEqual(existant["commune"], "BORDEAUX")
+
+
 if __name__ == "__main__":
     unittest.main()

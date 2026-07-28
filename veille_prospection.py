@@ -625,6 +625,19 @@ def purger_suivi(suivi, jours):
     return len(a_retirer)
 
 
+def completer_fiche_suivi(existant, p):
+    """Complète une fiche de suivi déjà existante avec l'adresse et les coordonnées
+    du prospect repassé, sans jamais écraser une valeur déjà présente. Sert à
+    rétro-remplir les fiches créées avant l'ajout de ces colonnes : dès qu'on
+    repasse sur le prospect, elles se complètent progressivement. Ne touche à rien
+    d'autre qu'à ces 3 champs (ni statut, ni naf, ni commune)."""
+    for champ in ("adresse_siege", "latitude", "longitude"):
+        valeur = p.get(champ) or (p.get("adresse_bodacc", "")
+                                  if champ == "adresse_siege" else "")
+        if valeur and not existant.get(champ):
+            existant[champ] = valeur
+
+
 def sauver_suivi(suivi):
     try:
         with open(SUIVI_PATH, "w", newline="", encoding="utf-8-sig") as f:
@@ -1101,13 +1114,7 @@ def main():
             p["_nouveau"] = False
             p["statut_suivi"] = (existant.get("statut") or STATUT_INITIAL).strip()
             existant["score"] = str(p["score"])
-            # Fiches créées avant l'ajout de ces colonnes : on les complète
-            # dès qu'on repasse sur le prospect, sans écraser l'existant.
-            for champ in ("adresse_siege", "latitude", "longitude"):
-                valeur = p.get(champ) or (p.get("adresse_bodacc", "")
-                                          if champ == "adresse_siege" else "")
-                if valeur and not existant.get(champ):
-                    existant[champ] = valeur
+            completer_fiche_suivi(existant, p)
             if p.get("naf") and not existant.get("naf"):  # fiche complétée par rattrapage
                 existant["naf"] = p["naf"]
                 existant["commune"] = p.get("commune", existant.get("commune", ""))
