@@ -274,11 +274,20 @@ faudrait l'API Sirene INSEE (clé gratuite sur portail-api.insee.fr, délai J+2)
 
 ## Coordonnées de contact (email / téléphone)
 
-Aucune base publique ne fournit légalement l'email/téléphone : le CSV contient à la place
-une colonne `recherche_contact` (lien Google prérempli « [nom] [ville] contact ») et
-`annuaire_url` (fiche annuaire-entreprises.data.gouv.fr). Pour une entreprise créée il y a
-une semaine, le porte-à-porte à l'adresse du siège (colonne `adresse_siege`) est souvent
-plus efficace que le mail — l'adresse est fiable et le dirigeant y est généralement présent.
+Les colonnes `telephone` et `email` sont désormais alimentées par la recherche de
+contact automatique (fiche Google Business, OpenStreetMap) — voir « Recherche de
+contact avant visite » ci-dessus pour le fonctionnement et les options. Le cadrage
+reste strict : seules sont collectées les coordonnées qu'une entreprise a elle-même
+publiées comme moyen d'être contactée — pas de scraping de réseaux sociaux, pas de
+numéro personnel de dirigeant, pas de coordonnée de tiers.
+
+Quand la recherche ne trouve rien — le cas le plus fréquent dans les premières
+semaines, avant que l'entreprise n'ait de présence en ligne — le CSV garde deux
+filets : `recherche_contact` (lien Google prérempli « [nom] [ville] contact ») et
+`annuaire_url` (fiche annuaire-entreprises.data.gouv.fr). Le porte-à-porte à
+l'adresse du siège (colonne `adresse_siege`) reste souvent plus efficace que le
+mail sur une entreprise très récente — l'adresse est fiable et le dirigeant y est
+généralement présent.
 
 ## Règles RGPD appliquées
 
