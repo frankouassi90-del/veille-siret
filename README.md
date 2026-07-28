@@ -209,8 +209,9 @@ python veille_prospection.py --profil resto-na --rattrapage-contacts --max-reche
 interrogé en premier et Google Places ne traite que ses échecs : OSM est
 gratuit et sans plafond, chaque appel Places évité est du budget préservé.
 Le traitement géocode d'abord les adresses via la Base Adresse Nationale,
-puis persiste `suivi.csv` toutes les 50 fiches — une interruption ne fait
-rien perdre, la relance reprend où elle s'était arrêtée.
+puis persiste `suivi.csv` toutes les 50 fiches : une interruption ne coûte
+au pire que les fiches traitées depuis la dernière sauvegarde, et la relance
+reprend où elle s'était arrêtée.
 
 **Clé Google Places.** À coller dans `google_places_cle.txt` (ou la variable
 `GOOGLE_PLACES_API_KEY`). Sans elle, tout fonctionne avec OSM seul, à
