@@ -5,8 +5,9 @@ import unittest
 import urllib.error
 from unittest import mock
 
-from contacts_sources import (chercher_osm, chercher_places, contact_plausible,
-                              http_post_form, nom_affiche_places,
+from contacts_sources import (chercher_here, chercher_osm, chercher_places,
+                              contact_plausible, http_post_form,
+                              interroger_overpass, nom_affiche_places,
                               noms_correspondent, normaliser_nom, normaliser_tel)
 
 
@@ -220,6 +221,104 @@ class TestChercherOsm(unittest.TestCase):
     def test_source_injoignable_rend_none(self, faux_post):
         faux_post.return_value = None
         self.assertIsNone(chercher_osm("X", (44.8378, -0.5792)))
+
+
+class TestChercherHere(unittest.TestCase):
+    """Même contrat que chercher_places() (mêmes deux garde-fous), source
+    HERE Discover : gratuite jusqu'à 250 000 requêtes/mois, sans CB."""
+
+    @mock.patch("contacts_sources.http_get_json")
+    def test_resultat_plausible_retenu(self, faux_get):
+        faux_get.return_value = {"items": [{
+            "title": "Le Bistrot",
+            "address": {"label": "12 Rue Sainte-Catherine, 33000 Bordeaux, France"},
+            "contacts": [{"phone": [{"value": "+33556123456"}],
+                          "www": [{"value": "https://exemple.fr"}]}]}]}
+        res = chercher_here("LE BISTROT", "BORDEAUX", "33000",
+                            (44.8378, -0.5792), "CLE")
+        self.assertEqual(res["telephone"], "05 56 12 34 56")
+        self.assertEqual(res["site"], "https://exemple.fr")
+
+    @mock.patch("contacts_sources.http_get_json")
+    def test_homonyme_autre_ville_ecarte(self, faux_get):
+        faux_get.return_value = {"items": [{
+            "title": "Le Bistrot",
+            "address": {"label": "3 Rue de Rivoli, 75001 Paris, France"},
+            "contacts": [{"phone": [{"value": "0142000000"}]}]}]}
+        res = chercher_here("LE BISTROT", "BORDEAUX", "33000", None, "CLE")
+        self.assertEqual(res, {})
+
+    @mock.patch("contacts_sources.http_get_json")
+    def test_bon_quartier_mauvais_nom_ecarte(self, faux_get):
+        faux_get.return_value = {"items": [{
+            "title": "Boulangerie Martin",
+            "address": {"label": "8 Cours Victor Hugo, 33000 Bordeaux, France"},
+            "contacts": [{"phone": [{"value": "0556999999"}]}]}]}
+        res = chercher_here("SARL J. DUPONT", "BORDEAUX", "33000",
+                            (44.8378, -0.5792), "CLE")
+        self.assertEqual(res, {})
+
+    @mock.patch("contacts_sources.http_get_json")
+    def test_sans_titre_ecarte(self, faux_get):
+        faux_get.return_value = {"items": [{
+            "address": {"label": "12 Rue Sainte-Catherine, 33000 Bordeaux, France"},
+            "contacts": [{"phone": [{"value": "0556123456"}]}]}]}
+        res = chercher_here("LE BISTROT", "BORDEAUX", "33000", None, "CLE")
+        self.assertEqual(res, {})
+
+    @mock.patch("contacts_sources.http_get_json")
+    def test_biais_geographique_transmis(self, faux_get):
+        faux_get.return_value = {"items": []}
+        chercher_here("X", "BORDEAUX", "33000", (44.8378, -0.5792), "CLE")
+        params = faux_get.call_args[0][1]
+        self.assertEqual(params["at"], "44.8378,-0.5792")
+
+    @mock.patch("contacts_sources.http_get_json")
+    def test_sans_position_pas_de_biais(self, faux_get):
+        faux_get.return_value = {"items": []}
+        chercher_here("X", "BORDEAUX", "33000", None, "CLE")
+        self.assertNotIn("at", faux_get.call_args[0][1])
+
+    @mock.patch("contacts_sources.http_get_json")
+    def test_sans_cle_aucun_appel(self, faux_get):
+        self.assertEqual(chercher_here("X", "BORDEAUX", "33000", None, ""), {})
+        faux_get.assert_not_called()
+
+    @mock.patch("contacts_sources.http_get_json")
+    def test_aucun_resultat_rend_un_dict_vide(self, faux_get):
+        faux_get.return_value = {"items": []}
+        self.assertEqual(chercher_here("X", "BORDEAUX", "33000", None, "CLE"), {})
+
+    @mock.patch("contacts_sources.http_get_json")
+    def test_source_injoignable_rend_none(self, faux_get):
+        faux_get.return_value = None
+        self.assertIsNone(chercher_here("X", "BORDEAUX", "33000", None, "CLE"))
+
+
+class TestInterrogerOverpass(unittest.TestCase):
+    """Bascule entre miroirs publics : un seul (overpass-api.de) rendait la
+    voie OSM indisponible dès qu'il rate-limitait, alors que le crédit
+    d'essai Google Cloud venait d'expirer et rendait Places indisponible
+    aussi — voir mémoire projet du 2026-07-29."""
+
+    @mock.patch("contacts_sources.http_post_form")
+    def test_premier_miroir_ok_les_autres_ignores(self, faux_post):
+        faux_post.return_value = {"elements": []}
+        interroger_overpass("[out:json];")
+        self.assertEqual(faux_post.call_count, 1)
+
+    @mock.patch("contacts_sources.http_post_form")
+    def test_bascule_sur_le_second_miroir(self, faux_post):
+        faux_post.side_effect = [None, {"elements": []}]
+        res = interroger_overpass("[out:json];")
+        self.assertEqual(faux_post.call_count, 2)
+        self.assertEqual(res, {"elements": []})
+
+    @mock.patch("contacts_sources.http_post_form")
+    def test_tous_les_miroirs_en_panne_rend_none(self, faux_post):
+        faux_post.return_value = None
+        self.assertIsNone(interroger_overpass("[out:json];"))
+        self.assertEqual(faux_post.call_count, 4)
 
 
 class TestHttpPostForm(unittest.TestCase):

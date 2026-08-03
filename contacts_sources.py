@@ -161,7 +161,86 @@ def chercher_places(nom, commune, code_postal, position, cle):
     return {}
 
 
-OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+HERE_URL = "https://discover.search.hereapi.com/v1/discover"
+HERE_CLE_PATH = Path(__file__).parent / "here_cle.txt"
+HERE_MAX_RESULTATS = 3
+HERE_RAYON_BIAIS_M = 2000.0   # biais (paramètre "at"), pas un filtre — même logique que Places
+
+
+def charger_cle_here():
+    """Clé HERE (Freemium, 250 000 transactions/mois gratuites, sans CB) :
+    fichier à côté du script, sinon variable d'env. Retourne '' si absente."""
+    if HERE_CLE_PATH.exists():
+        try:
+            for ligne in HERE_CLE_PATH.read_text(encoding="utf-8").splitlines():
+                ligne = ligne.strip()
+                if ligne and not ligne.startswith("#"):
+                    return ligne
+        except OSError:
+            pass
+    return os.environ.get("HERE_API_KEY", "").strip()
+
+
+def http_get_json(url, params, timeout=10):
+    """GET avec paramètres de requête -> dict, ou None si injoignable."""
+    req = urllib.request.Request(
+        url + "?" + urllib.parse.urlencode(params),
+        headers={"User-Agent": "veille-prospection/1.0 (prospection B2B locale)"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        if err.code in (429, 403):
+            print(f"  ! HERE HTTP {err.code} — quota atteint ou clé refusée.")
+        return None
+    except Exception:
+        return None
+
+
+def chercher_here(nom, commune, code_postal, position, cle):
+    """Téléphone/site publiés sur la fiche HERE (Discover) du prospect.
+
+    Même contrat que chercher_places() : {} si rien d'exploitable, None si
+    la source n'a pas répondu. Mêmes deux garde-fous (contact_plausible +
+    noms_correspondent) — HERE remonte lui aussi des homonymes hors zone."""
+    if not cle or not (nom or "").strip():
+        return {}
+    params = {"q": f"{nom} {commune}".strip(), "limit": HERE_MAX_RESULTATS,
+              "lang": "fr", "apiKey": cle}
+    if position:
+        params["at"] = f"{position[0]},{position[1]}"
+    data = http_get_json(HERE_URL, params)
+    if data is None:
+        return None
+    for lieu in data.get("items", []):
+        adresse = (lieu.get("address") or {}).get("label", "")
+        if not contact_plausible(adresse, commune, code_postal):
+            continue
+        if not noms_correspondent(lieu.get("title", ""), nom):
+            continue
+        tel, site = "", ""
+        for contact in lieu.get("contacts", []):
+            if not tel:
+                for p in contact.get("phone", []):
+                    tel = normaliser_tel(p.get("value", ""))
+                    if tel:
+                        break
+            if not site:
+                for w in contact.get("www", []):
+                    site = w.get("value", "") or site
+                    if site:
+                        break
+        if tel or site:
+            return {"telephone": tel, "site": site}
+    return {}
+
+
+OVERPASS_URLS = (
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.openstreetmap.fr/api/interpreter",
+    "https://overpass.openstreetmap.ru/api/interpreter",
+)
 OSM_RAYON_M = 500          # rayon autour d'une adresse déjà vérifiée
 OSM_MAX_ELEMENTS = 40
 
@@ -169,9 +248,9 @@ OSM_MAX_ELEMENTS = 40
 def http_post_form(url, champs, timeout=30):
     """POST form-urlencoded -> dict, ou None si injoignable.
 
-    Signale le code HTTP comme le fait http_post_json : un blocage
-    d'overpass-api.de (429 quand l'instance publique rate-limite, 504 quand
-    elle sature) était jusqu'ici indistinguable de « rien trouvé »."""
+    Signale le code HTTP comme le fait http_post_json : un blocage de
+    l'instance (429 quand elle rate-limite, 504 quand elle sature) était
+    jusqu'ici indistinguable de « rien trouvé »."""
     data = urllib.parse.urlencode(champs).encode("utf-8")
     req = urllib.request.Request(
         url, data=data, method="POST",
@@ -182,13 +261,26 @@ def http_post_form(url, champs, timeout=30):
             return json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as err:
         if err.code in (429, 504):
-            print(f"  ! Overpass HTTP {err.code} — instance publique saturée "
-                  "ou requêtes trop rapprochées.")
+            print(f"  ! Overpass HTTP {err.code} sur {url} — instance publique "
+                  "saturée ou requêtes trop rapprochées.")
         else:
-            print(f"  ! Overpass HTTP {err.code}.")
+            print(f"  ! Overpass HTTP {err.code} sur {url}.")
         return None
     except Exception:
         return None
+
+
+def interroger_overpass(requete):
+    """Interroge chaque miroir Overpass à tour de rôle, s'arrête au premier
+    qui répond (même vide). Ne retourne None que si TOUS les miroirs sont
+    injoignables ou saturés — répartit la charge et évite qu'une seule
+    instance publique surchargée (overpass-api.de) fasse passer la voie OSM,
+    gratuite, pour indisponible."""
+    for url in OVERPASS_URLS:
+        data = http_post_form(url, {"data": requete})
+        if data is not None:
+            return data
+    return None
 
 
 def chercher_osm(nom, position):
@@ -213,7 +305,7 @@ def chercher_osm(nom, position):
                f'way({autour})["phone"];'
                f'way({autour})["contact:phone"];'
                f");out tags {OSM_MAX_ELEMENTS};")
-    data = http_post_form(OVERPASS_URL, {"data": requete})
+    data = interroger_overpass(requete)
     if data is None:
         return None
     for element in data.get("elements", []):

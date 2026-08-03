@@ -1,12 +1,14 @@
 # Clés API — jamais versionnées
 sirene_cle.txt
 google_places_cle.txt
+here_cle.txt
 
 # Données personnelles (prospects) et fichiers d'état générés
 exports/
 suivi*.csv
 etat*.json
 rattrapage*.json
+rattrapage_resto_na_log.txt
 
 __pycache__/
 *.pyc

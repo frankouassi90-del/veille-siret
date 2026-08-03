@@ -324,7 +324,7 @@ class TestCompteurNonEntier(unittest.TestCase):
         self.assertEqual(len(candidats), 1)  # retenue, comme avant
         with mock.patch.object(v, "chercher_places", return_value={}), \
                 mock.patch.object(v, "chercher_osm", return_value={}):
-            v.rechercher_contacts(candidats, "CLE", False, 10)  # ne plante plus
+            v.rechercher_contacts(candidats, "CLE", "", False, 10)  # ne plante plus
         self.assertEqual(suivi["1"]["tentatives_contact"], "3")
 
     def test_compteur_decimal_epuise_ecarte(self):
@@ -397,7 +397,7 @@ class TestRechercherContacts(unittest.TestCase):
     def test_flux_quotidien_places_en_premier(self, faux_places, faux_osm):
         faux_places.return_value = {"telephone": "05 56 12 34 56", "site": ""}
         ligne = self._ligne()
-        trouves = v.rechercher_contacts([ligne], "CLE", False, 100)
+        trouves = v.rechercher_contacts([ligne], "CLE", "", False, 100)
         self.assertEqual(len(trouves), 1)
         self.assertEqual(ligne["telephone"], "05 56 12 34 56")
         self.assertEqual(ligne["source_contact"], "google_places")
@@ -414,7 +414,7 @@ class TestRechercherContacts(unittest.TestCase):
         appliquée une fois par fiche traitée, quel que soit le résultat."""
         faux_places.return_value = {"telephone": "05 56 12 34 56", "site": ""}
         ligne = self._ligne()
-        v.rechercher_contacts([ligne], "CLE", False, 100)
+        v.rechercher_contacts([ligne], "CLE", "", False, 100)
         self.faux_sleep.assert_called_once_with(v.RECHERCHE_CONTACT_PAUSE)
         faux_osm.assert_not_called()
 
@@ -423,7 +423,7 @@ class TestRechercherContacts(unittest.TestCase):
     def test_rattrapage_osm_en_premier(self, faux_places, faux_osm):
         faux_osm.return_value = {"telephone": "05 56 12 34 56", "site": ""}
         ligne = self._ligne()
-        v.rechercher_contacts([ligne], "CLE", True, 100)
+        v.rechercher_contacts([ligne], "CLE", "", True, 100)
         self.assertEqual(ligne["source_contact"], "osm")
         faux_places.assert_not_called()
 
@@ -433,7 +433,7 @@ class TestRechercherContacts(unittest.TestCase):
         faux_places.return_value = {}
         faux_osm.return_value = {"telephone": "05 56 12 34 56", "site": ""}
         ligne = self._ligne()
-        v.rechercher_contacts([ligne], "CLE", False, 100)
+        v.rechercher_contacts([ligne], "CLE", "", False, 100)
         self.assertEqual(ligne["source_contact"], "osm")
 
     @mock.patch.object(v, "chercher_osm")
@@ -441,7 +441,7 @@ class TestRechercherContacts(unittest.TestCase):
     def test_echec_incremente_les_tentatives(self, faux_places, faux_osm):
         faux_places.return_value, faux_osm.return_value = {}, {}
         ligne = self._ligne()
-        trouves = v.rechercher_contacts([ligne], "CLE", False, 100)
+        trouves = v.rechercher_contacts([ligne], "CLE", "", False, 100)
         self.assertEqual(trouves, [])
         self.assertEqual(ligne["tentatives_contact"], "1")
         self.assertEqual(ligne["derniere_recherche_contact"],
@@ -452,7 +452,7 @@ class TestRechercherContacts(unittest.TestCase):
     def test_plafond_respecte(self, faux_places, faux_osm):
         faux_places.return_value, faux_osm.return_value = {}, {}
         lignes = [self._ligne() for _ in range(5)]
-        v.rechercher_contacts(lignes, "CLE", False, 2)
+        v.rechercher_contacts(lignes, "CLE", "", False, 2)
         traitees = [l for l in lignes if l.get("derniere_recherche_contact")]
         self.assertEqual(len(traitees), 2)
 
@@ -460,7 +460,7 @@ class TestRechercherContacts(unittest.TestCase):
     @mock.patch.object(v, "chercher_places")
     def test_sans_cle_places_seul_osm(self, faux_places, faux_osm):
         faux_osm.return_value = {}
-        v.rechercher_contacts([self._ligne()], "", False, 100)
+        v.rechercher_contacts([self._ligne()], "", "", False, 100)
         faux_places.assert_not_called()
         faux_osm.assert_called_once()
 
@@ -471,7 +471,7 @@ class TestRechercherContacts(unittest.TestCase):
                                     "site": "https://trouve.fr"}
         ligne = self._ligne()
         ligne["site"] = "https://deja-connu.fr"
-        v.rechercher_contacts([ligne], "CLE", False, 100)
+        v.rechercher_contacts([ligne], "CLE", "", False, 100)
         self.assertEqual(ligne["site"], "https://deja-connu.fr")
 
     @mock.patch.object(v, "chercher_osm")
@@ -485,7 +485,7 @@ class TestRechercherContacts(unittest.TestCase):
         réellement sondée."""
         faux_places.return_value, faux_osm.return_value = None, None
         ligne = self._ligne()
-        trouves = v.rechercher_contacts([ligne], "CLE", True, 100)
+        trouves = v.rechercher_contacts([ligne], "CLE", "", True, 100)
         self.assertEqual(trouves, [])
         self.assertEqual(ligne["tentatives_contact"], "")
         self.assertNotIn("derniere_recherche_contact", ligne)
@@ -497,7 +497,7 @@ class TestRechercherContacts(unittest.TestCase):
         # évaluée, elle garde ses tentatives.
         faux_osm.return_value, faux_places.return_value = None, {}
         ligne = self._ligne()
-        v.rechercher_contacts([ligne], "CLE", True, 100)
+        v.rechercher_contacts([ligne], "CLE", "", True, 100)
         self.assertEqual(ligne["tentatives_contact"], "")
 
     @mock.patch.object(v, "chercher_osm")
@@ -507,7 +507,7 @@ class TestRechercherContacts(unittest.TestCase):
         faux_osm.return_value = None
         faux_places.return_value = {"telephone": "05 56 12 34 56", "site": ""}
         ligne = self._ligne()
-        trouves = v.rechercher_contacts([ligne], "CLE", True, 100)
+        trouves = v.rechercher_contacts([ligne], "CLE", "", True, 100)
         self.assertEqual(len(trouves), 1)
         self.assertEqual(ligne["tentatives_contact"], "1")
 
@@ -517,7 +517,7 @@ class TestRechercherContacts(unittest.TestCase):
         # Sinon une panne totale reboucle sur tout le backlog en rafale.
         faux_places.return_value, faux_osm.return_value = None, None
         lignes = [self._ligne() for _ in range(5)]
-        v.rechercher_contacts(lignes, "CLE", False, 2)
+        v.rechercher_contacts(lignes, "CLE", "", False, 2)
         self.assertEqual(faux_places.call_count, 2)
 
     @mock.patch.object(v, "chercher_osm")
@@ -525,7 +525,7 @@ class TestRechercherContacts(unittest.TestCase):
     def test_panne_signalee_en_fin_de_run(self, faux_places, faux_osm):
         faux_places.return_value, faux_osm.return_value = None, None
         with mock.patch("builtins.print") as faux_print:
-            v.rechercher_contacts([self._ligne()], "CLE", False, 100)
+            v.rechercher_contacts([self._ligne()], "CLE", "", False, 100)
         self.assertIn("non évaluée", str(faux_print.call_args_list))
 
     @mock.patch.object(v, "chercher_osm")
@@ -536,7 +536,7 @@ class TestRechercherContacts(unittest.TestCase):
         faux_places.return_value = {}
         ligne = self._ligne()
         ligne["latitude"], ligne["longitude"] = "", ""
-        v.rechercher_contacts([ligne], "CLE", False, 100)
+        v.rechercher_contacts([ligne], "CLE", "", False, 100)
         faux_osm.assert_not_called()
         self.assertEqual(ligne["tentatives_contact"], "1")
 
@@ -549,9 +549,58 @@ class TestRechercherContacts(unittest.TestCase):
         faux_places.return_value, faux_osm.return_value = {}, {}
         appels = []
         lignes = [self._ligne() for _ in range(100)]
-        v.rechercher_contacts(lignes, "CLE", True, 1000,
+        v.rechercher_contacts(lignes, "CLE", "", True, 1000,
                               sauvegarde=lambda: appels.append(1))
         self.assertEqual(len(appels), 2)  # tous les 50
+
+    @mock.patch.object(v, "chercher_osm")
+    @mock.patch.object(v, "chercher_places")
+    @mock.patch.object(v, "chercher_here")
+    def test_flux_quotidien_here_en_premier(self, faux_here, faux_places, faux_osm):
+        # HERE (Freemium, gratuit sans CB) prend la place que Places occupait
+        # seul avant que l'option payante soit mise de côté pour raisons
+        # budgétaires — voir mémoire projet.
+        faux_here.return_value = {"telephone": "05 56 12 34 56", "site": ""}
+        ligne = self._ligne()
+        trouves = v.rechercher_contacts([ligne], "CLE", "CLE_HERE", False, 100)
+        self.assertEqual(len(trouves), 1)
+        self.assertEqual(ligne["source_contact"], "here")
+        faux_places.assert_not_called()
+        faux_osm.assert_not_called()
+
+    @mock.patch.object(v, "chercher_osm")
+    @mock.patch.object(v, "chercher_places")
+    @mock.patch.object(v, "chercher_here")
+    def test_sans_cle_here_source_non_appelee(self, faux_here, faux_places, faux_osm):
+        faux_places.return_value = {"telephone": "05 56 12 34 56", "site": ""}
+        ligne = self._ligne()
+        v.rechercher_contacts([ligne], "CLE", "", False, 100)
+        faux_here.assert_not_called()
+        self.assertEqual(ligne["source_contact"], "google_places")
+
+    @mock.patch.object(v, "chercher_osm")
+    @mock.patch.object(v, "chercher_places")
+    @mock.patch.object(v, "chercher_here")
+    def test_repli_here_vers_places_puis_osm(self, faux_here, faux_places, faux_osm):
+        faux_here.return_value = {}
+        faux_places.return_value = {}
+        faux_osm.return_value = {"telephone": "05 56 12 34 56", "site": ""}
+        ligne = self._ligne()
+        v.rechercher_contacts([ligne], "CLE", "CLE_HERE", False, 100)
+        self.assertEqual(ligne["source_contact"], "osm")
+
+    @mock.patch.object(v, "chercher_osm")
+    @mock.patch.object(v, "chercher_places")
+    @mock.patch.object(v, "chercher_here")
+    def test_rattrapage_osm_avant_here_avant_places(self, faux_here, faux_places, faux_osm):
+        # En rattrapage, OSM (gratuit, sans plafond) reste sondé avant HERE
+        # (gratuit mais plafonné) et avant Places (payant).
+        faux_osm.return_value = {}
+        faux_here.return_value = {"telephone": "05 56 12 34 56", "site": ""}
+        ligne = self._ligne()
+        v.rechercher_contacts([ligne], "CLE", "CLE_HERE", True, 100)
+        self.assertEqual(ligne["source_contact"], "here")
+        faux_places.assert_not_called()
 
 
 class TestCodePostalDe(unittest.TestCase):

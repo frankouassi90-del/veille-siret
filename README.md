@@ -182,8 +182,8 @@ listées dans `contacts_trouves_[DATE].csv`.
 
 La repasse ci-dessus sonde le site web du prospect — inutile pendant les
 premières semaines, où l'entreprise n'en a pas encore. Cette étape-ci
-interroge deux sources qui, elles, existent tôt : la fiche Google Business
-et OpenStreetMap.
+interroge trois sources qui, elles, existent tôt : HERE (Discover), Google
+Places et OpenStreetMap.
 
 Elle tourne automatiquement à chaque collecte, dès la détection, et retente
 les fiches restées sans contact tous les 5 jours (6 tentatives maximum).
@@ -205,21 +205,31 @@ python veille_prospection.py --profil resto-na --rattrapage-contacts --max-reche
 | `--max-recherche-contact N` | nombre de fiches traitées par exécution (défaut 100) |
 | `--rattrapage-contacts` | traite le stock du profil, sans collecte |
 
-**Mode rattrapage.** Sur un backlog de plusieurs milliers de fiches, OSM est
-interrogé en premier et Google Places ne traite que ses échecs : OSM est
-gratuit et sans plafond, chaque appel Places évité est du budget préservé.
-Le traitement géocode d'abord les adresses via la Base Adresse Nationale,
-puis persiste `suivi.csv` toutes les 50 fiches : une interruption ne coûte
-au pire que les fiches traitées depuis la dernière sauvegarde, et la relance
-reprend où elle s'était arrêtée.
+**Ordre des sources.** Flux quotidien : HERE d'abord, puis Google Places (si
+une clé active existe), puis OSM. Mode rattrapage : OSM d'abord (gratuit et
+sans plafond), puis HERE (gratuit mais plafonné), puis Places (payant) —
+sur un backlog de plusieurs milliers de fiches, chaque appel évité sur une
+source plafonnée est une marge préservée pour le lendemain. Le traitement
+géocode d'abord les adresses via la Base Adresse Nationale, puis persiste
+`suivi.csv` toutes les 50 fiches : une interruption ne coûte au pire que les
+fiches traitées depuis la dernière sauvegarde, et la relance reprend où elle
+s'était arrêtée.
 
-**Clé Google Places.** À coller dans `google_places_cle.txt` (ou la variable
-`GOOGLE_PLACES_API_KEY`). Sans elle, tout fonctionne avec OSM seul, à
-couverture réduite — utile pour évaluer l'apport d'OSM avant d'ouvrir un
-compte Google Cloud. Attention : contrairement à Sirene, Google exige une
+**Clé HERE (recommandée).** À coller dans `here_cle.txt` (ou la variable
+`HERE_API_KEY`). Inscription sur here.com, plan **Freemium : 250 000
+transactions/mois gratuites, sans carte bancaire**. Sans clé, cette source
+est simplement sautée. C'est la source par défaut tant que Google Places
+reste au repos (voir ci-dessous) — vérifier tout de même l'enveloppe
+gratuite courante sur here.com avant un rattrapage massif, les conditions
+des offres gratuites évoluent.
+
+**Clé Google Places (optionnelle, mise de côté pour raisons budgétaires).**
+À coller dans `google_places_cle.txt` (ou la variable
+`GOOGLE_PLACES_API_KEY`). Sans elle, cette source est sautée et HERE + OSM
+suffisent. Attention : contrairement à Sirene (et à HERE), Google exige une
 carte bancaire même dans le quota gratuit. **Vérifier l'enveloppe gratuite
 mensuelle du SKU Text Search (New) et plafonner le quota dans la console
-Google Cloud avant tout rattrapage** — un plafond côté script ne protège pas
+Google Cloud avant de la réactiver** — un plafond côté script ne protège pas
 d'une boucle involontaire.
 
 **Périmètre.** Seules sont collectées les coordonnées qu'une entreprise a
@@ -279,7 +289,7 @@ faudrait l'API Sirene INSEE (clé gratuite sur portail-api.insee.fr, délai J+2)
 ## Coordonnées de contact (email / téléphone)
 
 Les colonnes `telephone` et `email` sont désormais alimentées par la recherche de
-contact automatique (fiche Google Business, OpenStreetMap) — voir « Recherche de
+contact automatique (HERE, Google Business, OpenStreetMap) — voir « Recherche de
 contact avant visite » ci-dessus pour le fonctionnement et les options. Le cadrage
 reste strict : seules sont collectées les coordonnées qu'une entreprise a elle-même
 publiées comme moyen d'être contactée — pas de scraping de réseaux sociaux, pas de
