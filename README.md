@@ -182,8 +182,8 @@ listées dans `contacts_trouves_[DATE].csv`.
 
 La repasse ci-dessus sonde le site web du prospect — inutile pendant les
 premières semaines, où l'entreprise n'en a pas encore. Cette étape-ci
-interroge trois sources qui, elles, existent tôt : HERE (Discover), Google
-Places et OpenStreetMap.
+interroge deux sources qui, elles, existent tôt : HERE (Discover) et
+OpenStreetMap.
 
 Elle tourne automatiquement à chaque collecte, dès la détection, et retente
 les fiches restées sans contact tous les 5 jours (6 tentatives maximum).
@@ -205,32 +205,35 @@ python veille_prospection.py --profil resto-na --rattrapage-contacts --max-reche
 | `--max-recherche-contact N` | nombre de fiches traitées par exécution (défaut 100) |
 | `--rattrapage-contacts` | traite le stock du profil, sans collecte |
 
-**Ordre des sources.** Flux quotidien : HERE d'abord, puis Google Places (si
-une clé active existe), puis OSM. Mode rattrapage : OSM d'abord (gratuit et
-sans plafond), puis HERE (gratuit mais plafonné), puis Places (payant) —
-sur un backlog de plusieurs milliers de fiches, chaque appel évité sur une
-source plafonnée est une marge préservée pour le lendemain. Le traitement
-géocode d'abord les adresses via la Base Adresse Nationale, puis persiste
-`suivi.csv` toutes les 50 fiches : une interruption ne coûte au pire que les
-fiches traitées depuis la dernière sauvegarde, et la relance reprend où elle
-s'était arrêtée.
+**Ordre des sources.** Flux quotidien : HERE d'abord, puis OSM en repli.
+Mode rattrapage : OSM d'abord (gratuit et sans plafond), puis HERE (gratuit
+mais plafonné) — sur un backlog de plusieurs milliers de fiches, chaque
+appel évité sur la source plafonnée est une marge préservée pour le
+lendemain. Le traitement géocode d'abord les adresses via la Base Adresse
+Nationale, puis persiste `suivi.csv` toutes les 50 fiches : une interruption
+ne coûte au pire que les fiches traitées depuis la dernière sauvegarde, et
+la relance reprend où elle s'était arrêtée.
 
 **Clé HERE (recommandée).** À coller dans `here_cle.txt` (ou la variable
 `HERE_API_KEY`). Inscription sur here.com, plan **Freemium : 250 000
 transactions/mois gratuites, sans carte bancaire**. Sans clé, cette source
-est simplement sautée. C'est la source par défaut tant que Google Places
-reste au repos (voir ci-dessous) — vérifier tout de même l'enveloppe
-gratuite courante sur here.com avant un rattrapage massif, les conditions
-des offres gratuites évoluent.
+est simplement sautée et OSM seul répond — vérifier tout de même
+l'enveloppe gratuite courante sur here.com avant un rattrapage massif, les
+conditions des offres gratuites évoluent.
 
-**Clé Google Places (optionnelle, mise de côté pour raisons budgétaires).**
-À coller dans `google_places_cle.txt` (ou la variable
-`GOOGLE_PLACES_API_KEY`). Sans elle, cette source est sautée et HERE + OSM
-suffisent. Attention : contrairement à Sirene (et à HERE), Google exige une
-carte bancaire même dans le quota gratuit. **Vérifier l'enveloppe gratuite
-mensuelle du SKU Text Search (New) et plafonner le quota dans la console
-Google Cloud avant de la réactiver** — un plafond côté script ne protège pas
-d'une boucle involontaire.
+**Google Places — retiré du projet le 2026-08-05.** A fait l'objet d'une
+intégration puis d'un retrait complet : le champ `nationalPhoneNumber`,
+indispensable à cette fonctionnalité, bascule systématiquement la requête
+Places Text Search dans le SKU **"Enterprise"**, facturé sans réel volume
+gratuit protecteur à l'usage. Coût constaté : **93,67 € sur ~2 000 fiches
+traitées** en quelques jours, malgré un plafond de quota (requêtes/jour)
+posé dans la console Google Cloud — un plafond de *volume* ne protège pas
+contre un coût par requête non maîtrisé, ce n'est pas la même garantie
+qu'un budget de *dépense*. Leçon retenue : pour toute API facturée au SKU,
+vérifier le tarif exact du champ nécessaire avant tout traitement en masse,
+pas seulement l'existence d'un "quota gratuit" générique. Le code n'est
+plus dans le dépôt (retiré le 2026-08-05) ; le réintroduire exigerait de
+refaire cette vérification en amont.
 
 **Périmètre.** Seules sont collectées les coordonnées qu'une entreprise a
 publiées comme moyen d'être contactée. Pas de scraping LinkedIn/Facebook
@@ -263,7 +266,7 @@ conservé et classé « Non géolocalisé ».
   statuts sont préservés à chaque exécution. La checklist quotidienne n'affiche que les
   **nouveaux** prospects et les fiches complétées par rattrapage, jamais ceux déjà traités.
   Colonnes alimentées par la recherche de contact (voir section dédiée) : `telephone`
-  (numéro trouvé, toutes sources confondues), `source_contact` (`google_places` / `osm`)
+  (numéro trouvé, toutes sources confondues), `source_contact` (`here` / `osm`)
   et `tentatives_contact` (compteur, 6 maximum avant abandon).
 - **`rattrapage.json`** — l'API Recherche d'Entreprises a 2-3 jours de retard sur BODACC :
   les SIREN introuvables le jour J sont re-tentés automatiquement à chaque exécution

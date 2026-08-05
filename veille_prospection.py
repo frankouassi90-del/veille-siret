@@ -44,9 +44,8 @@ from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from contacts_sources import (HERE_CLE_PATH, PLACES_CLE_PATH, charger_cle_here,
-                              charger_cle_places, chercher_here, chercher_osm,
-                              chercher_places, normaliser_nom)
+from contacts_sources import (HERE_CLE_PATH, charger_cle_here, chercher_here,
+                              chercher_osm, normaliser_nom)
 
 BODACC_URL = "https://bodacc-datadila.opendatasoft.com/api/explore/v2.1/catalog/datasets/annonces-commerciales/records"
 RECHERCHE_URL = "https://recherche-entreprises.api.gouv.fr/search"
@@ -83,7 +82,7 @@ REPASSE_JOURS_DEFAUT = 21
 REPASSE_MAX_DOMAINES = 4      # domaines candidats sondés par prospect
 REPASSE_INTERVALLE = 7        # jours avant de re-sonder un prospect déjà repassé
 
-# Recherche de contact avant visite (Google Places + OpenStreetMap).
+# Recherche de contact avant visite (HERE + OpenStreetMap).
 RECHERCHE_CONTACT_COOLDOWN = 5        # jours entre deux tentatives sur une fiche
 RECHERCHE_CONTACT_MAX_TENTATIVES = 6  # ~1 mois, puis abandon
 RECHERCHE_CONTACT_PLAFOND = 100       # fiches par exécution (défaut du flag)
@@ -494,7 +493,7 @@ def geocoder_suivi(candidats, pause=0.1):
     toujours 'position du local'. Tout point approximatif — centroïde de
     commune, ou voie remontée faute de mieux par la BAN sur une adresse
     illisible — est conservé en mémoire sous _biais_approx pour le seul
-    locationBias de Places, jamais écrit dans suivi.csv (une exécution
+    biais de recherche HERE, jamais écrit dans suivi.csv (une exécution
     ultérieure le prendrait pour une position exacte et le passerait au rayon
     OSM de 500 m, qui chercherait alors autour de la mairie ou d'une rue sans
     rapport).
@@ -925,8 +924,8 @@ def export_contacts_trouves(out, tag, trouves, prefixe="contacts_trouves"):
     """Écrit les prospects devenus joignables.
 
     prefixe distingue les deux origines : la repasse web garde
-    contacts_trouves_[DATE].csv, la recherche Places/OSM écrit
-    contacts_places_[DATE].csv."""
+    contacts_trouves_[DATE].csv, la recherche automatique (HERE/OSM) écrit
+    contacts_auto_[DATE].csv."""
     path = out / f"{prefixe}_{tag}.csv"
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f, delimiter=";")
@@ -989,19 +988,16 @@ def lancer_rattrapage_contacts(args, out, tag):
         print(f"      {geocodes} position(s) résolue(s).")
         sauver_suivi(suivi)
 
-    cle, cle_here = charger_cle_places(), charger_cle_here()
+    cle_here = charger_cle_here()
     if not cle_here:
         print("      (pas de clé HERE : colle ta clé gratuite (Freemium, sans CB) "
               f"dans {HERE_CLE_PATH.name} pour une bien meilleure couverture)")
-    if not cle:
-        print("      (pas de clé Google Places : colle ta clé "
-              f"dans {PLACES_CLE_PATH.name} si tu la réactives)")
-    trouves = rechercher_contacts(candidats, cle, cle_here, True, plafond,
+    trouves = rechercher_contacts(candidats, cle_here, True, plafond,
                                   sauvegarde=lambda: sauver_suivi(suivi))
     sauver_suivi(suivi)
     if trouves:
         chemin = export_contacts_trouves(out, tag, trouves,
-                                         prefixe="contacts_places")
+                                         prefixe="contacts_auto")
         print(f"\n      {len(trouves)} contact(s) trouvé(s) -> {chemin}")
     else:
         print("      Aucun contact trouvé cette fois.")
@@ -1069,19 +1065,19 @@ def candidats_recherche_contact(suivi, aujourd_hui, sirens_prioritaires=None):
     return candidats
 
 
-def rechercher_contacts(candidats, cle_places, cle_here, mode_rattrapage, plafond,
+def rechercher_contacts(candidats, cle_here, mode_rattrapage, plafond,
                         sauvegarde=None):
     """Renseigne telephone / site / source_contact sur les fiches candidates.
 
     Les dictionnaires de `candidats` sont ceux de suivi.csv : les modifier
     met à jour le suivi directement, d'où l'absence de paramètre `suivi`.
 
-    L'ordre des sources dépend du mode. En flux quotidien, HERE d'abord (aussi
-    bonne couverture que Places, gratuit jusqu'à 250 000 requêtes/mois, sans
-    carte bancaire) puis Google Places seulement s'il a une clé active — mis
-    de côté pour raisons budgétaires, voir README. En rattrapage, OSM
-    d'abord : sur un stock de plusieurs milliers, OSM est gratuit et sans
-    plafond, HERE a un plafond (large mais fini), Places est payant.
+    Deux sources, toutes deux gratuites : HERE d'abord (meilleure couverture,
+    250 000 requêtes/mois sans carte bancaire), OSM en repli. Google Places a
+    été retiré le 2026-08-05 : le champ téléphone bascule systématiquement la
+    requête dans le SKU "Places API Text Search Enterprise", facturé sans
+    réel volume gratuit protecteur — 93,67 € constatés sur ~2000 fiches
+    traitées. Voir README, section « Recherche de contact avant visite ».
 
     plafond = nombre de FICHES traitées (chaque fiche déclenche 1 ou 2 appels
     selon que la première source aboutit).
@@ -1099,8 +1095,7 @@ def rechercher_contacts(candidats, cle_places, cle_here, mode_rattrapage, plafon
 
     Retourne les fiches devenues joignables."""
     aujourd_hui = date.today().isoformat()
-    ordre = (("osm", "here", "google_places") if mode_rattrapage
-             else ("here", "google_places", "osm"))
+    ordre = ("osm", "here") if mode_rattrapage else ("here", "osm")
     trouves, traitees, non_evaluees = [], 0, 0
     for ligne in candidats:
         if traitees >= plafond:
@@ -1113,11 +1108,7 @@ def rechercher_contacts(candidats, cle_places, cle_here, mode_rattrapage, plafon
         cp = code_postal_de(ligne)
         resultat, source, panne = {}, "", False
         for src in ordre:
-            if src == "google_places":
-                if not cle_places:
-                    continue
-                reponse = chercher_places(nom, commune, cp, biais, cle_places)
-            elif src == "here":
+            if src == "here":
                 if not cle_here:
                     continue
                 reponse = chercher_here(nom, commune, cp, biais, cle_here)
@@ -1214,7 +1205,7 @@ def construire_parser():
     ap.add_argument("--repasse-seule", action="store_true",
                     help="ne faire que la repasse contacts, sans collecte BODACC/Sirene")
     ap.add_argument("--sans-recherche-contact", action="store_true",
-                    help="désactive la recherche de contact (Google Places / OpenStreetMap)")
+                    help="désactive la recherche de contact (HERE / OpenStreetMap)")
     ap.add_argument("--max-recherche-contact", type=int, default=RECHERCHE_CONTACT_PLAFOND,
                     help=f"nombre de fiches traitées par exécution (défaut {RECHERCHE_CONTACT_PLAFOND})")
     ap.add_argument("--rattrapage-contacts", action="store_true",
@@ -1468,7 +1459,7 @@ def main():
             if sans_position:
                 geocoder_suivi(sans_position)
             contacts_trouves = rechercher_contacts(
-                a_traiter, charger_cle_places(), charger_cle_here(), False,
+                a_traiter, charger_cle_here(), False,
                 args.max_recherche_contact)
 
     # Le contact vient d'être écrit dans suivi.csv : le reporter sur les
@@ -1497,7 +1488,7 @@ def main():
     # livrable disparaissait alors sans un mot.
     if contacts_trouves:
         chemin = export_contacts_trouves(out, tag, contacts_trouves,
-                                         prefixe="contacts_places")
+                                         prefixe="contacts_auto")
         print(f"      {len(contacts_trouves)} contact(s) trouvé(s) -> {chemin}")
 
     cols = ["siret", "siren", "nom", "nom_commercial", "type_avis", "type_creation",

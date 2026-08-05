@@ -181,7 +181,7 @@ class TestGeocoderSuivi(unittest.TestCase):
     @mock.patch.object(v, "geocoder_detail")
     def test_adresse_imprecise_non_persistee(self, faux_detail):
         """Une adresse sans type de voie ('LE BOURG ...') remonte le centroïde
-        de la commune. Il sert de biais Places en mémoire mais n'est JAMAIS
+        de la commune. Il sert de biais HERE en mémoire mais n'est JAMAIS
         écrit dans latitude/longitude — sinon l'exécution suivante le prendrait
         pour la position du local et OSM chercherait dans 500 m autour de la
         mairie. 180 des 3 914 fiches réelles sont dans ce cas."""
@@ -322,9 +322,9 @@ class TestCompteurNonEntier(unittest.TestCase):
                        "derniere_recherche_contact": ""}}
         candidats = v.candidats_recherche_contact(suivi, date(2026, 7, 27))
         self.assertEqual(len(candidats), 1)  # retenue, comme avant
-        with mock.patch.object(v, "chercher_places", return_value={}), \
+        with mock.patch.object(v, "chercher_here", return_value={}), \
                 mock.patch.object(v, "chercher_osm", return_value={}):
-            v.rechercher_contacts(candidats, "CLE", "", False, 10)  # ne plante plus
+            v.rechercher_contacts(candidats, "CLE_HERE", False, 10)  # ne plante plus
         self.assertEqual(suivi["1"]["tentatives_contact"], "3")
 
     def test_compteur_decimal_epuise_ecarte(self):
@@ -393,214 +393,165 @@ class TestRechercherContacts(unittest.TestCase):
                 "telephone": "", "email": "", "site": "", "tentatives_contact": ""}
 
     @mock.patch.object(v, "chercher_osm")
-    @mock.patch.object(v, "chercher_places")
-    def test_flux_quotidien_places_en_premier(self, faux_places, faux_osm):
-        faux_places.return_value = {"telephone": "05 56 12 34 56", "site": ""}
+    @mock.patch.object(v, "chercher_here")
+    def test_flux_quotidien_here_en_premier(self, faux_here, faux_osm):
+        faux_here.return_value = {"telephone": "05 56 12 34 56", "site": ""}
         ligne = self._ligne()
-        trouves = v.rechercher_contacts([ligne], "CLE", "", False, 100)
+        trouves = v.rechercher_contacts([ligne], "CLE_HERE", False, 100)
         self.assertEqual(len(trouves), 1)
         self.assertEqual(ligne["telephone"], "05 56 12 34 56")
-        self.assertEqual(ligne["source_contact"], "google_places")
+        self.assertEqual(ligne["source_contact"], "here")
         faux_osm.assert_not_called()
 
     @mock.patch.object(v, "chercher_osm")
-    @mock.patch.object(v, "chercher_places")
-    def test_pause_appliquee_meme_si_succes_immediat(self, faux_places, faux_osm):
+    @mock.patch.object(v, "chercher_here")
+    def test_pause_appliquee_meme_si_succes_immediat(self, faux_here, faux_osm):
         """Avec l'ancien code, time.sleep() était placé DANS la boucle sur les
         sources, après le `if resultat: break` du cas succès : il était donc
         sauté entièrement dès que la première source aboutissait. Sur un
         rattrapage de plusieurs milliers de fiches, chaque série de succès
         consécutifs partait alors en rafale vers Overpass. La pause doit être
         appliquée une fois par fiche traitée, quel que soit le résultat."""
-        faux_places.return_value = {"telephone": "05 56 12 34 56", "site": ""}
+        faux_here.return_value = {"telephone": "05 56 12 34 56", "site": ""}
         ligne = self._ligne()
-        v.rechercher_contacts([ligne], "CLE", "", False, 100)
+        v.rechercher_contacts([ligne], "CLE_HERE", False, 100)
         self.faux_sleep.assert_called_once_with(v.RECHERCHE_CONTACT_PAUSE)
         faux_osm.assert_not_called()
 
     @mock.patch.object(v, "chercher_osm")
-    @mock.patch.object(v, "chercher_places")
-    def test_rattrapage_osm_en_premier(self, faux_places, faux_osm):
+    @mock.patch.object(v, "chercher_here")
+    def test_rattrapage_osm_en_premier(self, faux_here, faux_osm):
         faux_osm.return_value = {"telephone": "05 56 12 34 56", "site": ""}
         ligne = self._ligne()
-        v.rechercher_contacts([ligne], "CLE", "", True, 100)
+        v.rechercher_contacts([ligne], "CLE_HERE", True, 100)
         self.assertEqual(ligne["source_contact"], "osm")
-        faux_places.assert_not_called()
+        faux_here.assert_not_called()
 
     @mock.patch.object(v, "chercher_osm")
-    @mock.patch.object(v, "chercher_places")
-    def test_repli_sur_seconde_source(self, faux_places, faux_osm):
-        faux_places.return_value = {}
+    @mock.patch.object(v, "chercher_here")
+    def test_repli_sur_seconde_source(self, faux_here, faux_osm):
+        faux_here.return_value = {}
         faux_osm.return_value = {"telephone": "05 56 12 34 56", "site": ""}
         ligne = self._ligne()
-        v.rechercher_contacts([ligne], "CLE", "", False, 100)
+        v.rechercher_contacts([ligne], "CLE_HERE", False, 100)
         self.assertEqual(ligne["source_contact"], "osm")
 
     @mock.patch.object(v, "chercher_osm")
-    @mock.patch.object(v, "chercher_places")
-    def test_echec_incremente_les_tentatives(self, faux_places, faux_osm):
-        faux_places.return_value, faux_osm.return_value = {}, {}
+    @mock.patch.object(v, "chercher_here")
+    def test_echec_incremente_les_tentatives(self, faux_here, faux_osm):
+        faux_here.return_value, faux_osm.return_value = {}, {}
         ligne = self._ligne()
-        trouves = v.rechercher_contacts([ligne], "CLE", "", False, 100)
+        trouves = v.rechercher_contacts([ligne], "CLE_HERE", False, 100)
         self.assertEqual(trouves, [])
         self.assertEqual(ligne["tentatives_contact"], "1")
         self.assertEqual(ligne["derniere_recherche_contact"],
                          date.today().isoformat())
 
     @mock.patch.object(v, "chercher_osm")
-    @mock.patch.object(v, "chercher_places")
-    def test_plafond_respecte(self, faux_places, faux_osm):
-        faux_places.return_value, faux_osm.return_value = {}, {}
+    @mock.patch.object(v, "chercher_here")
+    def test_plafond_respecte(self, faux_here, faux_osm):
+        faux_here.return_value, faux_osm.return_value = {}, {}
         lignes = [self._ligne() for _ in range(5)]
-        v.rechercher_contacts(lignes, "CLE", "", False, 2)
+        v.rechercher_contacts(lignes, "CLE_HERE", False, 2)
         traitees = [l for l in lignes if l.get("derniere_recherche_contact")]
         self.assertEqual(len(traitees), 2)
 
     @mock.patch.object(v, "chercher_osm")
-    @mock.patch.object(v, "chercher_places")
-    def test_sans_cle_places_seul_osm(self, faux_places, faux_osm):
+    @mock.patch.object(v, "chercher_here")
+    def test_sans_cle_here_seul_osm(self, faux_here, faux_osm):
         faux_osm.return_value = {}
-        v.rechercher_contacts([self._ligne()], "", "", False, 100)
-        faux_places.assert_not_called()
+        v.rechercher_contacts([self._ligne()], "", False, 100)
+        faux_here.assert_not_called()
         faux_osm.assert_called_once()
 
     @mock.patch.object(v, "chercher_osm")
-    @mock.patch.object(v, "chercher_places")
-    def test_site_existant_non_ecrase(self, faux_places, faux_osm):
-        faux_places.return_value = {"telephone": "05 56 12 34 56",
-                                    "site": "https://trouve.fr"}
+    @mock.patch.object(v, "chercher_here")
+    def test_site_existant_non_ecrase(self, faux_here, faux_osm):
+        faux_here.return_value = {"telephone": "05 56 12 34 56",
+                                  "site": "https://trouve.fr"}
         ligne = self._ligne()
         ligne["site"] = "https://deja-connu.fr"
-        v.rechercher_contacts([ligne], "CLE", "", False, 100)
+        v.rechercher_contacts([ligne], "CLE_HERE", False, 100)
         self.assertEqual(ligne["site"], "https://deja-connu.fr")
 
     @mock.patch.object(v, "chercher_osm")
-    @mock.patch.object(v, "chercher_places")
-    def test_source_injoignable_ne_consomme_pas_de_tentative(self, faux_places, faux_osm):
+    @mock.patch.object(v, "chercher_here")
+    def test_source_injoignable_ne_consomme_pas_de_tentative(self, faux_here, faux_osm):
         """Le scénario vedette de la branche : --rattrapage-contacts sur 4 000
         fiches fait rate-limiter overpass-api.de. Avec l'ancien code, le run
         affichait « Aucun contact trouvé cette fois » ET incrémentait
         tentatives_contact sur les 4 000 fiches : six runs suffisaient à
         épuiser définitivement tout le backlog sans qu'une seule fiche ait été
         réellement sondée."""
-        faux_places.return_value, faux_osm.return_value = None, None
+        faux_here.return_value, faux_osm.return_value = None, None
         ligne = self._ligne()
-        trouves = v.rechercher_contacts([ligne], "CLE", "", True, 100)
+        trouves = v.rechercher_contacts([ligne], "CLE_HERE", True, 100)
         self.assertEqual(trouves, [])
         self.assertEqual(ligne["tentatives_contact"], "")
         self.assertNotIn("derniere_recherche_contact", ligne)
 
     @mock.patch.object(v, "chercher_osm")
-    @mock.patch.object(v, "chercher_places")
-    def test_une_seule_source_en_panne_suffit(self, faux_places, faux_osm):
-        # OSM injoignable, Places muet : la fiche n'a pas été pleinement
+    @mock.patch.object(v, "chercher_here")
+    def test_une_seule_source_en_panne_suffit(self, faux_here, faux_osm):
+        # OSM injoignable, HERE muet : la fiche n'a pas été pleinement
         # évaluée, elle garde ses tentatives.
-        faux_osm.return_value, faux_places.return_value = None, {}
+        faux_osm.return_value, faux_here.return_value = None, {}
         ligne = self._ligne()
-        v.rechercher_contacts([ligne], "CLE", "", True, 100)
+        v.rechercher_contacts([ligne], "CLE_HERE", True, 100)
         self.assertEqual(ligne["tentatives_contact"], "")
 
     @mock.patch.object(v, "chercher_osm")
-    @mock.patch.object(v, "chercher_places")
-    def test_panne_rattrapee_par_l_autre_source(self, faux_places, faux_osm):
-        # OSM injoignable mais Places trouve : la tentative est bien comptée.
+    @mock.patch.object(v, "chercher_here")
+    def test_panne_rattrapee_par_l_autre_source(self, faux_here, faux_osm):
+        # OSM injoignable mais HERE trouve : la tentative est bien comptée.
         faux_osm.return_value = None
-        faux_places.return_value = {"telephone": "05 56 12 34 56", "site": ""}
+        faux_here.return_value = {"telephone": "05 56 12 34 56", "site": ""}
         ligne = self._ligne()
-        trouves = v.rechercher_contacts([ligne], "CLE", "", True, 100)
+        trouves = v.rechercher_contacts([ligne], "CLE_HERE", True, 100)
         self.assertEqual(len(trouves), 1)
         self.assertEqual(ligne["tentatives_contact"], "1")
 
     @mock.patch.object(v, "chercher_osm")
-    @mock.patch.object(v, "chercher_places")
-    def test_panne_decompte_quand_meme_le_plafond(self, faux_places, faux_osm):
+    @mock.patch.object(v, "chercher_here")
+    def test_panne_decompte_quand_meme_le_plafond(self, faux_here, faux_osm):
         # Sinon une panne totale reboucle sur tout le backlog en rafale.
-        faux_places.return_value, faux_osm.return_value = None, None
+        faux_here.return_value, faux_osm.return_value = None, None
         lignes = [self._ligne() for _ in range(5)]
-        v.rechercher_contacts(lignes, "CLE", "", False, 2)
-        self.assertEqual(faux_places.call_count, 2)
+        v.rechercher_contacts(lignes, "CLE_HERE", False, 2)
+        self.assertEqual(faux_here.call_count, 2)
 
     @mock.patch.object(v, "chercher_osm")
-    @mock.patch.object(v, "chercher_places")
-    def test_panne_signalee_en_fin_de_run(self, faux_places, faux_osm):
-        faux_places.return_value, faux_osm.return_value = None, None
+    @mock.patch.object(v, "chercher_here")
+    def test_panne_signalee_en_fin_de_run(self, faux_here, faux_osm):
+        faux_here.return_value, faux_osm.return_value = None, None
         with mock.patch("builtins.print") as faux_print:
-            v.rechercher_contacts([self._ligne()], "CLE", "", False, 100)
+            v.rechercher_contacts([self._ligne()], "CLE_HERE", False, 100)
         self.assertIn("non évaluée", str(faux_print.call_args_list))
 
     @mock.patch.object(v, "chercher_osm")
-    @mock.patch.object(v, "chercher_places")
-    def test_sans_position_osm_non_interroge(self, faux_places, faux_osm):
+    @mock.patch.object(v, "chercher_here")
+    def test_sans_position_osm_non_interroge(self, faux_here, faux_osm):
         # chercher_osm exige une position exacte : inutile de l'appeler, et
         # surtout ce n'est pas une panne (la tentative reste consommée).
-        faux_places.return_value = {}
+        faux_here.return_value = {}
         ligne = self._ligne()
         ligne["latitude"], ligne["longitude"] = "", ""
-        v.rechercher_contacts([ligne], "CLE", "", False, 100)
+        v.rechercher_contacts([ligne], "CLE_HERE", False, 100)
         faux_osm.assert_not_called()
         self.assertEqual(ligne["tentatives_contact"], "1")
 
     @mock.patch.object(v, "chercher_osm")
-    @mock.patch.object(v, "chercher_places")
-    def test_sauvegarde_periodique(self, faux_places, faux_osm):
+    @mock.patch.object(v, "chercher_here")
+    def test_sauvegarde_periodique(self, faux_here, faux_osm):
         """Un rattrapage de plusieurs milliers de fiches doit persister en
         cours de route : une interruption ne doit coûter au pire que les
         fiches traitées depuis la dernière sauvegarde."""
-        faux_places.return_value, faux_osm.return_value = {}, {}
+        faux_here.return_value, faux_osm.return_value = {}, {}
         appels = []
         lignes = [self._ligne() for _ in range(100)]
-        v.rechercher_contacts(lignes, "CLE", "", True, 1000,
+        v.rechercher_contacts(lignes, "CLE_HERE", True, 1000,
                               sauvegarde=lambda: appels.append(1))
         self.assertEqual(len(appels), 2)  # tous les 50
-
-    @mock.patch.object(v, "chercher_osm")
-    @mock.patch.object(v, "chercher_places")
-    @mock.patch.object(v, "chercher_here")
-    def test_flux_quotidien_here_en_premier(self, faux_here, faux_places, faux_osm):
-        # HERE (Freemium, gratuit sans CB) prend la place que Places occupait
-        # seul avant que l'option payante soit mise de côté pour raisons
-        # budgétaires — voir mémoire projet.
-        faux_here.return_value = {"telephone": "05 56 12 34 56", "site": ""}
-        ligne = self._ligne()
-        trouves = v.rechercher_contacts([ligne], "CLE", "CLE_HERE", False, 100)
-        self.assertEqual(len(trouves), 1)
-        self.assertEqual(ligne["source_contact"], "here")
-        faux_places.assert_not_called()
-        faux_osm.assert_not_called()
-
-    @mock.patch.object(v, "chercher_osm")
-    @mock.patch.object(v, "chercher_places")
-    @mock.patch.object(v, "chercher_here")
-    def test_sans_cle_here_source_non_appelee(self, faux_here, faux_places, faux_osm):
-        faux_places.return_value = {"telephone": "05 56 12 34 56", "site": ""}
-        ligne = self._ligne()
-        v.rechercher_contacts([ligne], "CLE", "", False, 100)
-        faux_here.assert_not_called()
-        self.assertEqual(ligne["source_contact"], "google_places")
-
-    @mock.patch.object(v, "chercher_osm")
-    @mock.patch.object(v, "chercher_places")
-    @mock.patch.object(v, "chercher_here")
-    def test_repli_here_vers_places_puis_osm(self, faux_here, faux_places, faux_osm):
-        faux_here.return_value = {}
-        faux_places.return_value = {}
-        faux_osm.return_value = {"telephone": "05 56 12 34 56", "site": ""}
-        ligne = self._ligne()
-        v.rechercher_contacts([ligne], "CLE", "CLE_HERE", False, 100)
-        self.assertEqual(ligne["source_contact"], "osm")
-
-    @mock.patch.object(v, "chercher_osm")
-    @mock.patch.object(v, "chercher_places")
-    @mock.patch.object(v, "chercher_here")
-    def test_rattrapage_osm_avant_here_avant_places(self, faux_here, faux_places, faux_osm):
-        # En rattrapage, OSM (gratuit, sans plafond) reste sondé avant HERE
-        # (gratuit mais plafonné) et avant Places (payant).
-        faux_osm.return_value = {}
-        faux_here.return_value = {"telephone": "05 56 12 34 56", "site": ""}
-        ligne = self._ligne()
-        v.rechercher_contacts([ligne], "CLE", "CLE_HERE", True, 100)
-        self.assertEqual(ligne["source_contact"], "here")
-        faux_places.assert_not_called()
 
 
 class TestCodePostalDe(unittest.TestCase):
@@ -658,9 +609,9 @@ class TestExportContactsEtRetourAnticipe(unittest.TestCase):
                     mock.patch("sys.argv", ["veille_prospection.py", "--profil",
                                             "test", "--sans-bodacc"]), \
                     mock.patch.object(v, "charger_cle_sirene", return_value=""), \
-                    mock.patch.object(v, "charger_cle_places", return_value="CLE"), \
+                    mock.patch.object(v, "charger_cle_here", return_value="CLE_HERE"), \
                     mock.patch.object(v, "chercher_osm", return_value={}), \
-                    mock.patch.object(v, "chercher_places",
+                    mock.patch.object(v, "chercher_here",
                                       return_value={"telephone": "05 56 12 34 56",
                                                     "site": ""}), \
                     contextlib.redirect_stdout(sortie):
@@ -669,9 +620,9 @@ class TestExportContactsEtRetourAnticipe(unittest.TestCase):
             # On est bien passé par le chemin du retour anticipé...
             self.assertIn("exports du jour conservés intacts", sortie.getvalue())
             # ... et l'export des contacts a quand même été écrit.
-            export_contacts = exports / f"contacts_places_{tag}.csv"
+            export_contacts = exports / f"contacts_auto_{tag}.csv"
             self.assertTrue(export_contacts.exists(),
-                            "l'export contacts_places du jour a été sauté")
+                            "l'export contacts_auto du jour a été sauté")
             with open(export_contacts, encoding="utf-8-sig", newline="") as f:
                 lignes = list(csv.reader(f, delimiter=";"))
             self.assertEqual(lignes[1][1], "LE BISTROT")
@@ -680,7 +631,7 @@ class TestExportContactsEtRetourAnticipe(unittest.TestCase):
             with open(racine / "suivi_test.csv", encoding="utf-8-sig", newline="") as f:
                 suivi = list(csv.DictReader(f, delimiter=";"))
             self.assertEqual(suivi[0]["telephone"], "05 56 12 34 56")
-            self.assertEqual(suivi[0]["source_contact"], "google_places")
+            self.assertEqual(suivi[0]["source_contact"], "here")
 
     def test_aucun_contact_aucun_fichier_parasite(self):
         with tempfile.TemporaryDirectory() as dossier:
@@ -695,13 +646,13 @@ class TestExportContactsEtRetourAnticipe(unittest.TestCase):
                     mock.patch("sys.argv", ["veille_prospection.py", "--profil",
                                             "test", "--sans-bodacc"]), \
                     mock.patch.object(v, "charger_cle_sirene", return_value=""), \
-                    mock.patch.object(v, "charger_cle_places", return_value="CLE"), \
+                    mock.patch.object(v, "charger_cle_here", return_value="CLE_HERE"), \
                     mock.patch.object(v, "chercher_osm", return_value={}), \
-                    mock.patch.object(v, "chercher_places", return_value={}), \
+                    mock.patch.object(v, "chercher_here", return_value={}), \
                     contextlib.redirect_stdout(io.StringIO()):
                 v.main()
 
-            self.assertFalse((exports / f"contacts_places_{tag}.csv").exists())
+            self.assertFalse((exports / f"contacts_auto_{tag}.csv").exists())
 
 
 class TestFlagsCli(unittest.TestCase):

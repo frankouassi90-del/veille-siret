@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Sources de contact d'un prospect : Google Places et OpenStreetMap.
+"""Sources de contact d'un prospect : HERE (Discover) et OpenStreetMap.
 
 Ce module ne connaît ni suivi.csv ni les arguments CLI — il expose des
 fonctions pures que veille_prospection.py orchestre. L'import est
@@ -65,7 +65,7 @@ def contact_plausible(adresse_resultat, commune, code_postal):
 
 
 def noms_correspondent(nom_trouve, nom_prospect):
-    """Le résultat (POI OpenStreetMap ou fiche Places) porte-t-il le nom du
+    """Le résultat (POI OpenStreetMap ou fiche HERE) porte-t-il le nom du
     prospect ?"""
     a, b = normaliser_nom(nom_trouve), normaliser_nom(nom_prospect)
     if len(a) < 3 or len(b) < 3:
@@ -73,98 +73,10 @@ def noms_correspondent(nom_trouve, nom_prospect):
     return a == b or a in b or b in a
 
 
-PLACES_URL = "https://places.googleapis.com/v1/places:searchText"
-PLACES_CLE_PATH = Path(__file__).parent / "google_places_cle.txt"
-PLACES_CHAMPS = ("places.nationalPhoneNumber,places.formattedAddress,"
-                 "places.websiteUri,places.displayName")
-PLACES_RAYON_BIAIS_M = 2000.0   # biais, pas un filtre : Places élargit si besoin
-PLACES_MAX_RESULTATS = 3
-
-
-def charger_cle_places():
-    """Clé Google Places : fichier à côté du script, sinon variable d'env.
-    Retourne '' si absente — l'appelant se rabat alors sur OSM seul."""
-    if PLACES_CLE_PATH.exists():
-        try:
-            for ligne in PLACES_CLE_PATH.read_text(encoding="utf-8").splitlines():
-                ligne = ligne.strip()
-                if ligne and not ligne.startswith("#"):
-                    return ligne
-        except OSError:
-            pass
-    return os.environ.get("GOOGLE_PLACES_API_KEY", "").strip()
-
-
-def http_post_json(url, corps, entetes, timeout=10):
-    """POST JSON -> dict, ou None si injoignable. Signale un dépassement de quota."""
-    data = json.dumps(corps).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers=entetes, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode("utf-8"))
-    except urllib.error.HTTPError as err:
-        if err.code in (429, 403):
-            print(f"  ! Google Places HTTP {err.code} — quota atteint ou clé refusée.")
-        return None
-    except Exception:
-        return None
-
-
-def nom_affiche_places(lieu):
-    """displayName d'un résultat Places (New) : un objet {text, languageCode}."""
-    affiche = lieu.get("displayName")
-    if isinstance(affiche, dict):
-        return affiche.get("text", "")
-    return affiche or ""
-
-
-def chercher_places(nom, commune, code_postal, position, cle):
-    """Téléphone publié sur la fiche Google Business du prospect.
-
-    position (lat, lon) sert de biais géographique : sans elle la requête
-    reste purement textuelle, plus exposée aux homonymes — d'où le
-    garde-fou contact_plausible() appliqué dans tous les cas.
-
-    Deux garde-fous, pas un. Le contrôle géographique seul n'écarte presque
-    rien : le locationBias de 2 km a déjà concentré les résultats dans la
-    commune, donc ils citent tous la bonne ville. Un prospect sans fiche
-    Google ('SARL J. DUPONT') se verrait alors attribuer le téléphone du
-    premier commerce bordelais renvoyé. Le nom doit correspondre aussi —
-    mieux vaut aucun contact qu'un mauvais numéro.
-
-    Retourne {} si la source a répondu sans rien d'exploitable, None si elle
-    n'a pas répondu du tout — l'appelant ne doit pas facturer une tentative
-    à la fiche pour une panne de transport."""
-    if not cle or not (nom or "").strip():
-        return {}
-    corps = {"textQuery": f"{nom} {commune}".strip(),
-             "maxResultCount": PLACES_MAX_RESULTATS,
-             "languageCode": "fr", "regionCode": "FR"}
-    if position:
-        corps["locationBias"] = {"circle": {
-            "center": {"latitude": position[0], "longitude": position[1]},
-            "radius": PLACES_RAYON_BIAIS_M}}
-    entetes = {"Content-Type": "application/json", "X-Goog-Api-Key": cle,
-               "X-Goog-FieldMask": PLACES_CHAMPS}
-    data = http_post_json(PLACES_URL, corps, entetes)
-    if data is None:
-        return None
-    for lieu in data.get("places", []):
-        if not contact_plausible(lieu.get("formattedAddress", ""), commune, code_postal):
-            continue
-        if not noms_correspondent(nom_affiche_places(lieu), nom):
-            continue
-        tel = normaliser_tel(lieu.get("nationalPhoneNumber", ""))
-        site = lieu.get("websiteUri") or ""
-        if tel or site:
-            return {"telephone": tel, "site": site}
-    return {}
-
-
 HERE_URL = "https://discover.search.hereapi.com/v1/discover"
 HERE_CLE_PATH = Path(__file__).parent / "here_cle.txt"
 HERE_MAX_RESULTATS = 3
-HERE_RAYON_BIAIS_M = 2000.0   # biais (paramètre "at"), pas un filtre — même logique que Places
+HERE_RAYON_BIAIS_M = 2000.0   # biais (paramètre "at"), jamais un filtre
 
 
 def charger_cle_here():
@@ -200,7 +112,7 @@ def http_get_json(url, params, timeout=10):
 def chercher_here(nom, commune, code_postal, position, cle):
     """Téléphone/site publiés sur la fiche HERE (Discover) du prospect.
 
-    Même contrat que chercher_places() : {} si rien d'exploitable, None si
+    Même contrat que chercher_osm() : {} si rien d'exploitable, None si
     la source n'a pas répondu. Mêmes deux garde-fous (contact_plausible +
     noms_correspondent) — HERE remonte lui aussi des homonymes hors zone."""
     if not cle or not (nom or "").strip():
@@ -288,7 +200,7 @@ def chercher_osm(nom, position):
 
     Exige une position exacte : la recherche par rayon de 500 m autour d'une
     adresse déjà vérifiée sert elle-même de garde-fou anti-homonyme, ce qui
-    dispense du contrôle de commune appliqué à Places. Un centroïde de
+    dispense du contrôle de commune appliqué à HERE. Un centroïde de
     commune rendrait ce rayon absurde — l'appelant ne doit donc jamais en
     passer un ici.
 
