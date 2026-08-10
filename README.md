@@ -205,14 +205,21 @@ python veille_prospection.py --profil resto-na --rattrapage-contacts --max-reche
 | `--max-recherche-contact N` | nombre de fiches traitées par exécution (défaut 100) |
 | `--rattrapage-contacts` | traite le stock du profil, sans collecte |
 
-**Ordre des sources.** Flux quotidien : HERE d'abord, puis OSM en repli.
-Mode rattrapage : OSM d'abord (gratuit et sans plafond), puis HERE (gratuit
-mais plafonné) — sur un backlog de plusieurs milliers de fiches, chaque
-appel évité sur la source plafonnée est une marge préservée pour le
-lendemain. Le traitement géocode d'abord les adresses via la Base Adresse
-Nationale, puis persiste `suivi.csv` toutes les 50 fiches : une interruption
-ne coûte au pire que les fiches traitées depuis la dernière sauvegarde, et
-la relance reprend où elle s'était arrêtée.
+**Ordre des sources.** HERE est toujours tenté en premier, y compris en
+mode rattrapage : son quota (250 000 requêtes/mois) reste très large face à
+un backlog de plusieurs milliers de fiches, alors qu'attendre sur des
+miroirs Overpass saturés avant de s'y replier coûtait des heures pour rien
+(constaté le 2026-08-06). OSM sert de repli, avec un disjoncteur : après 3
+échecs Overpass consécutifs (les 4 miroirs à plat), la source est mise en
+pause 5 minutes plutôt que retapée à chaque fiche. Chaque appel réseau est
+aussi borné par un délai dur posé depuis un thread séparé, indépendant du
+socket sous-jacent — après une mise en veille Windows, le timeout HTTP
+normal s'est révélé ne pas toujours suffire à débloquer une connexion
+figée (`avec_delai_strict`, `contacts_sources.py`). Le traitement géocode
+d'abord les adresses via la Base Adresse Nationale, puis persiste
+`suivi.csv` toutes les 50 fiches : une interruption ne coûte au pire que
+les fiches traitées depuis la dernière sauvegarde, et la relance reprend
+où elle s'était arrêtée.
 
 **Clé HERE (recommandée).** À coller dans `here_cle.txt` (ou la variable
 `HERE_API_KEY`). Inscription sur here.com, plan **Freemium : 250 000
@@ -292,7 +299,7 @@ faudrait l'API Sirene INSEE (clé gratuite sur portail-api.insee.fr, délai J+2)
 ## Coordonnées de contact (email / téléphone)
 
 Les colonnes `telephone` et `email` sont désormais alimentées par la recherche de
-contact automatique (HERE, Google Business, OpenStreetMap) — voir « Recherche de
+contact automatique (HERE, OpenStreetMap) — voir « Recherche de
 contact avant visite » ci-dessus pour le fonctionnement et les options. Le cadrage
 reste strict : seules sont collectées les coordonnées qu'une entreprise a elle-même
 publiées comme moyen d'être contactée — pas de scraping de réseaux sociaux, pas de
@@ -319,6 +326,12 @@ Planificateur de tâches Windows :
 ```bash
 schtasks /create /tn "VeilleProspection" /tr "python C:\Users\frank\Desktop\veille-siret\veille_prospection.py" /sc daily /st 06:00
 ```
+
+Cette tâche tourne sans `--profil` : elle alimente `suivi.csv` (profil par
+défaut), pas les profils cloisonnés comme `resto-na`. Un rattrapage sur un
+profil spécifique (`--profil X --rattrapage-contacts`) n'est donc jamais
+lancé automatiquement — il faut l'exécuter à la main, ou créer une tâche
+planifiée dédiée si le profil doit tourner en continu.
 
 ## Grille de score (0–100)
 
