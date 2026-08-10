@@ -1,13 +1,16 @@
 # -*- coding: utf-8 -*-
 """Tests des sources de contact. Aucun accès réseau : tout est mocké."""
 
+import time
 import unittest
 import urllib.error
 from unittest import mock
 
-from contacts_sources import (chercher_here, chercher_osm, contact_plausible,
-                              http_post_form, interroger_overpass,
-                              noms_correspondent, normaliser_nom, normaliser_tel)
+import contacts_sources as cs
+from contacts_sources import (avec_delai_strict, chercher_here, chercher_osm,
+                              contact_plausible, http_get_json, http_post_form,
+                              interroger_overpass, noms_correspondent,
+                              normaliser_nom, normaliser_tel)
 
 
 class TestNormaliserTel(unittest.TestCase):
@@ -139,7 +142,8 @@ class TestChercherHere(unittest.TestCase):
             "title": "Le Bistrot",
             "address": {"label": "3 Rue de Rivoli, 75001 Paris, France"},
             "contacts": [{"phone": [{"value": "0142000000"}]}]}]}
-        res = chercher_here("LE BISTROT", "BORDEAUX", "33000", None, "CLE")
+        res = chercher_here("LE BISTROT", "BORDEAUX", "33000",
+                            (44.8378, -0.5792), "CLE")
         self.assertEqual(res, {})
 
     @mock.patch("contacts_sources.http_get_json")
@@ -157,7 +161,8 @@ class TestChercherHere(unittest.TestCase):
         faux_get.return_value = {"items": [{
             "address": {"label": "12 Rue Sainte-Catherine, 33000 Bordeaux, France"},
             "contacts": [{"phone": [{"value": "0556123456"}]}]}]}
-        res = chercher_here("LE BISTROT", "BORDEAUX", "33000", None, "CLE")
+        res = chercher_here("LE BISTROT", "BORDEAUX", "33000",
+                            (44.8378, -0.5792), "CLE")
         self.assertEqual(res, {})
 
     @mock.patch("contacts_sources.http_get_json")
@@ -168,10 +173,12 @@ class TestChercherHere(unittest.TestCase):
         self.assertEqual(params["at"], "44.8378,-0.5792")
 
     @mock.patch("contacts_sources.http_get_json")
-    def test_sans_position_pas_de_biais(self, faux_get):
-        faux_get.return_value = {"items": []}
-        chercher_here("X", "BORDEAUX", "33000", None, "CLE")
-        self.assertNotIn("at", faux_get.call_args[0][1])
+    def test_sans_position_aucun_appel(self, faux_get):
+        # Sans position ni biais (adresse hors BAN, ex. siège à l'étranger),
+        # HERE répond 400 (paramètre at/in requis) — inutile d'appeler,
+        # et surtout ce n'est pas une panne (la tentative reste consommée).
+        self.assertEqual(chercher_here("X", "BORDEAUX", "33000", None, "CLE"), {})
+        faux_get.assert_not_called()
 
     @mock.patch("contacts_sources.http_get_json")
     def test_sans_cle_aucun_appel(self, faux_get):
@@ -181,12 +188,14 @@ class TestChercherHere(unittest.TestCase):
     @mock.patch("contacts_sources.http_get_json")
     def test_aucun_resultat_rend_un_dict_vide(self, faux_get):
         faux_get.return_value = {"items": []}
-        self.assertEqual(chercher_here("X", "BORDEAUX", "33000", None, "CLE"), {})
+        self.assertEqual(chercher_here("X", "BORDEAUX", "33000",
+                                       (44.8378, -0.5792), "CLE"), {})
 
     @mock.patch("contacts_sources.http_get_json")
     def test_source_injoignable_rend_none(self, faux_get):
         faux_get.return_value = None
-        self.assertIsNone(chercher_here("X", "BORDEAUX", "33000", None, "CLE"))
+        self.assertIsNone(chercher_here("X", "BORDEAUX", "33000",
+                                        (44.8378, -0.5792), "CLE"))
 
 
 class TestInterrogerOverpass(unittest.TestCase):
@@ -213,6 +222,58 @@ class TestInterrogerOverpass(unittest.TestCase):
         faux_post.return_value = None
         self.assertIsNone(interroger_overpass("[out:json];"))
         self.assertEqual(faux_post.call_count, 4)
+
+
+class TestAvecDelaiStrict(unittest.TestCase):
+    """Un urlopen(timeout=N) s'est révélé ne pas toujours respecter son
+    propre délai après une mise en veille Windows (connexion 'Established'
+    mais process à l'arrêt pendant des heures, constaté le 2026-08-08).
+    avec_delai_strict() coupe court depuis l'extérieur, indépendamment du
+    socket, quel que soit le comportement réel du timeout HTTP."""
+
+    def test_fonction_rapide_retourne_normalement(self):
+        self.assertEqual(avec_delai_strict(lambda: 42, 1), 42)
+
+    def test_fonction_bloquee_abandonnee_au_delai(self):
+        def bloque():
+            time.sleep(2)
+            return "trop tard"
+        t0 = time.time()
+        resultat = avec_delai_strict(bloque, 0.05)
+        dt = time.time() - t0
+        self.assertIsNone(resultat)
+        self.assertLess(dt, 1)  # bien avant les 2s du blocage simulé
+
+    def test_exception_dans_la_fonction_ne_bloque_pas(self):
+        def casse():
+            raise ValueError("boom")
+        with self.assertRaises(ValueError):
+            avec_delai_strict(casse, 1)
+
+
+class TestHttpGetJsonEtHttpPostFormDelaiStrict(unittest.TestCase):
+    """Vérifie que les deux points d'entrée réseau du module sont bien
+    câblés sur le disjoncteur dur, pas seulement la fonction générique."""
+
+    @mock.patch("contacts_sources.urllib.request.urlopen")
+    def test_http_get_json_urlopen_bloque_est_abandonne(self, faux_open):
+        faux_open.side_effect = lambda *a, **k: time.sleep(2)
+        with mock.patch.object(cs, "DELAI_STRICT_MARGE", 0.05):
+            t0 = time.time()
+            resultat = http_get_json("http://exemple", {}, timeout=0.05)
+            dt = time.time() - t0
+        self.assertIsNone(resultat)
+        self.assertLess(dt, 1)
+
+    @mock.patch("contacts_sources.urllib.request.urlopen")
+    def test_http_post_form_urlopen_bloque_est_abandonne(self, faux_open):
+        faux_open.side_effect = lambda *a, **k: time.sleep(2)
+        with mock.patch.object(cs, "DELAI_STRICT_MARGE", 0.05):
+            t0 = time.time()
+            resultat = http_post_form("http://exemple", {"data": "x"}, timeout=0.05)
+            dt = time.time() - t0
+        self.assertIsNone(resultat)
+        self.assertLess(dt, 1)
 
 
 class TestHttpPostForm(unittest.TestCase):

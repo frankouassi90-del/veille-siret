@@ -14,6 +14,7 @@ de dirigeant, pas de coordonnée de tiers.
 import json
 import os
 import re
+import threading
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -22,6 +23,43 @@ from pathlib import Path
 
 FORMES_JURIDIQUES = {"sas", "sasu", "sarl", "eurl", "sci", "snc", "sa", "scop",
                      "eirl", "ei", "selarl", "scm", "gie", "association"}
+
+DELAI_STRICT_MARGE = 5  # s — au-delà du timeout HTTP normal, avant abandon dur
+
+
+def avec_delai_strict(fonction, delai):
+    """Exécute `fonction` (sans argument) dans un thread à part, borné par un
+    délai dur et indépendant du socket sous-jacent.
+
+    Après une mise en veille Windows, un urlopen(timeout=N) s'est révélé ne
+    pas toujours respecter son propre délai : la lecture restait bloquée des
+    heures durant malgré le paramètre (connexion 'Established' mais process
+    à l'arrêt, constaté le 2026-08-08). Le seul moyen fiable d'y couper court
+    est un délai posé depuis L'EXTÉRIEUR de l'appel : si le thread n'a pas
+    terminé à l'échéance, on l'abandonne (il restera bloqué en arrière-plan,
+    daemon, sans empêcher la suite ni la fin du process) et on traite l'appel
+    comme injoignable — même contrat (None) que les autres pannes réseau de
+    ce module.
+
+    Une exception levée par `fonction` (si elle a terminé dans le délai)
+    est re-levée ici : le thread ne doit pas transformer un vrai bug en un
+    faux timeout silencieux."""
+    resultat, erreur = [None], [None]
+
+    def cible():
+        try:
+            resultat[0] = fonction()
+        except BaseException as exc:
+            erreur[0] = exc
+
+    thread = threading.Thread(target=cible, daemon=True)
+    thread.start()
+    thread.join(delai)
+    if thread.is_alive():
+        return None
+    if erreur[0] is not None:
+        raise erreur[0]
+    return resultat[0]
 
 
 def normaliser_nom(nom, sep=""):
@@ -98,15 +136,19 @@ def http_get_json(url, params, timeout=10):
     req = urllib.request.Request(
         url + "?" + urllib.parse.urlencode(params),
         headers={"User-Agent": "veille-prospection/1.0 (prospection B2B locale)"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode("utf-8"))
-    except urllib.error.HTTPError as err:
-        if err.code in (429, 403):
-            print(f"  ! HERE HTTP {err.code} — quota atteint ou clé refusée.")
-        return None
-    except Exception:
-        return None
+
+    def requete():
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as err:
+            if err.code in (429, 403):
+                print(f"  ! HERE HTTP {err.code} — quota atteint ou clé refusée.")
+            return None
+        except Exception:
+            return None
+
+    return avec_delai_strict(requete, timeout + DELAI_STRICT_MARGE)
 
 
 def chercher_here(nom, commune, code_postal, position, cle):
@@ -114,13 +156,20 @@ def chercher_here(nom, commune, code_postal, position, cle):
 
     Même contrat que chercher_osm() : {} si rien d'exploitable, None si
     la source n'a pas répondu. Mêmes deux garde-fous (contact_plausible +
-    noms_correspondent) — HERE remonte lui aussi des homonymes hors zone."""
+    noms_correspondent) — HERE remonte lui aussi des homonymes hors zone.
+
+    Sans position ni biais approximatif (adresse hors de la BAN, ex. un
+    siège à l'étranger), HERE répond 400 (paramètre at/in requis) — sans
+    ce garde-fou, ce 400 était pris pour une panne réseau, et la fiche
+    retentait indéfiniment sans jamais être marquée évaluée (constaté sur
+    une fiche à adresse belge, 2026-08-10)."""
     if not cle or not (nom or "").strip():
+        return {}
+    if not position:
         return {}
     params = {"q": f"{nom} {commune}".strip(), "limit": HERE_MAX_RESULTATS,
               "lang": "fr", "apiKey": cle}
-    if position:
-        params["at"] = f"{position[0]},{position[1]}"
+    params["at"] = f"{position[0]},{position[1]}"
     data = http_get_json(HERE_URL, params)
     if data is None:
         return None
@@ -157,29 +206,39 @@ OSM_RAYON_M = 500          # rayon autour d'une adresse déjà vérifiée
 OSM_MAX_ELEMENTS = 40
 
 
-def http_post_form(url, champs, timeout=30):
+def http_post_form(url, champs, timeout=10):
     """POST form-urlencoded -> dict, ou None si injoignable.
 
     Signale le code HTTP comme le fait http_post_json : un blocage de
     l'instance (429 quand elle rate-limite, 504 quand elle sature) était
-    jusqu'ici indistinguable de « rien trouvé »."""
+    jusqu'ici indistinguable de « rien trouvé ».
+
+    timeout=10 (au lieu de 30) : les réponses réelles observées tiennent en
+    1 à 8 s, succès comme échec HTTP — un plafond de 30 s ne servait qu'à
+    allonger l'attente d'un miroir réellement bloqué (jusqu'à 35 s x 4
+    miroirs via avec_delai_strict), sans jamais être nécessaire pour un
+    miroir qui répond normalement."""
     data = urllib.parse.urlencode(champs).encode("utf-8")
     req = urllib.request.Request(
         url, data=data, method="POST",
         headers={"Content-Type": "application/x-www-form-urlencoded",
                  "User-Agent": "veille-prospection/1.0 (prospection B2B locale)"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode("utf-8"))
-    except urllib.error.HTTPError as err:
-        if err.code in (429, 504):
-            print(f"  ! Overpass HTTP {err.code} sur {url} — instance publique "
-                  "saturée ou requêtes trop rapprochées.")
-        else:
-            print(f"  ! Overpass HTTP {err.code} sur {url}.")
-        return None
-    except Exception:
-        return None
+
+    def requete():
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as err:
+            if err.code in (429, 504):
+                print(f"  ! Overpass HTTP {err.code} sur {url} — instance publique "
+                      "saturée ou requêtes trop rapprochées.")
+            else:
+                print(f"  ! Overpass HTTP {err.code} sur {url}.")
+            return None
+        except Exception:
+            return None
+
+    return avec_delai_strict(requete, timeout + DELAI_STRICT_MARGE)
 
 
 def interroger_overpass(requete):

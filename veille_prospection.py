@@ -88,6 +88,8 @@ RECHERCHE_CONTACT_MAX_TENTATIVES = 6  # ~1 mois, puis abandon
 RECHERCHE_CONTACT_PLAFOND = 100       # fiches par exécution (défaut du flag)
 RECHERCHE_CONTACT_PAUSE = 1.0         # s — Overpass est bénévole et mutualisé
 SAUVEGARDE_TOUS_LES = 50              # fiches entre deux écritures de suivi.csv
+OSM_DISJONCTEUR_SEUIL = 3    # échecs Overpass consécutifs (tous miroirs) avant pause
+OSM_DISJONCTEUR_PAUSE = 300  # s — le temps d'arrêter de retaper 4 miroirs à plat pour rien
 
 # Libellés NAF les plus courants pour la prospection locale (extensible)
 NAF_LIB = {
@@ -1093,10 +1095,21 @@ def rechercher_contacts(candidats, cle_here, mode_rattrapage, plafond,
     d'Overpass sur un rattrapage de 4 000 fiches épuisait tout le backlog en
     six exécutions, sans qu'aucune fiche n'ait été sondée pour de bon.
 
+    HERE est toujours tenté en premier, y compris en rattrapage : son quota
+    (250 000 requêtes/mois) reste très large face à un backlog de quelques
+    milliers de fiches, alors qu'attendre sur un Overpass saturé avant de s'y
+    replier coûtait des heures pour rien (constaté le 2026-08-06).
+
+    OSM a son propre disjoncteur : après OSM_DISJONCTEUR_SEUIL échecs complets
+    consécutifs (les 4 miroirs Overpass à plat), la source est mise en pause
+    OSM_DISJONCTEUR_PAUSE secondes — inutile de retaper 4 miroirs saturés à
+    chaque fiche quand ils le sont déjà pour les précédentes.
+
     Retourne les fiches devenues joignables."""
     aujourd_hui = date.today().isoformat()
-    ordre = ("osm", "here") if mode_rattrapage else ("here", "osm")
+    ordre = ("here", "osm")
     trouves, traitees, non_evaluees = [], 0, 0
+    osm_echecs_consecutifs, osm_pause_jusqu_a = 0, 0.0
     for ligne in candidats:
         if traitees >= plafond:
             print(f"      Plafond de {plafond} fiche(s) atteint — le reste attendra "
@@ -1106,7 +1119,7 @@ def rechercher_contacts(candidats, cle_here, mode_rattrapage, plafond,
         biais = pos or ligne.get("_biais_approx")
         nom, commune = ligne.get("nom", ""), ligne.get("commune", "")
         cp = code_postal_de(ligne)
-        resultat, source, panne = {}, "", False
+        resultat, source, panne, evaluee = {}, "", False, False
         for src in ordre:
             if src == "here":
                 if not cle_here:
@@ -1115,10 +1128,23 @@ def rechercher_contacts(candidats, cle_here, mode_rattrapage, plafond,
             else:
                 if not pos:
                     continue  # pos strict : jamais le centroïde approximatif ici
+                maintenant = time.monotonic()
+                if maintenant < osm_pause_jusqu_a:
+                    panne = True  # disjoncteur ouvert : Overpass a trop échoué récemment
+                    continue
                 reponse = chercher_osm(nom, pos)
+                if reponse is None:
+                    osm_echecs_consecutifs += 1
+                    if osm_echecs_consecutifs >= OSM_DISJONCTEUR_SEUIL:
+                        osm_pause_jusqu_a = maintenant + OSM_DISJONCTEUR_PAUSE
+                        print(f"      ! Overpass injoignable {OSM_DISJONCTEUR_SEUIL} fois de "
+                              f"suite — pause de {OSM_DISJONCTEUR_PAUSE}s avant nouvel essai.")
+                else:
+                    osm_echecs_consecutifs = 0
             if reponse is None:      # source injoignable, pas source muette
                 panne = True
                 continue
+            evaluee = True  # une source a répondu, même sans rien trouver
             if reponse:
                 resultat, source = reponse, src
                 break
@@ -1129,11 +1155,12 @@ def rechercher_contacts(candidats, cle_here, mode_rattrapage, plafond,
         # ~1 requête/seconde visé).
         time.sleep(RECHERCHE_CONTACT_PAUSE)
         traitees += 1
-        if not resultat and panne:
-            # Incident réseau : la fiche reste intacte, elle repassera au
-            # prochain run sans avoir consommé de tentative. Le plafond, lui,
-            # est bien décompté — sinon une panne totale reboucle sur tout le
-            # backlog.
+        if not evaluee and panne:
+            # Incident réseau sur TOUTES les sources tentées : la fiche reste
+            # intacte, elle repassera au prochain run sans avoir consommé de
+            # tentative. Une source qui a répondu (même sans rien trouver)
+            # suffit à évaluer la fiche quel que soit le sort des autres —
+            # sinon un simple 429 Overpass efface une réponse HERE propre.
             non_evaluees += 1
         else:
             ligne["derniere_recherche_contact"] = aujourd_hui

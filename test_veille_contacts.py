@@ -420,12 +420,16 @@ class TestRechercherContacts(unittest.TestCase):
 
     @mock.patch.object(v, "chercher_osm")
     @mock.patch.object(v, "chercher_here")
-    def test_rattrapage_osm_en_premier(self, faux_here, faux_osm):
-        faux_osm.return_value = {"telephone": "05 56 12 34 56", "site": ""}
+    def test_here_en_premier_meme_en_rattrapage(self, faux_here, faux_osm):
+        # Le quota HERE (250 000/mois) est large face à un backlog de
+        # quelques milliers de fiches : plus besoin de le ménager en
+        # rattrapage, et l'essayer en premier évite d'attendre sur un
+        # Overpass saturé avant de s'y replier pour rien (2026-08-06).
+        faux_here.return_value = {"telephone": "05 56 12 34 56", "site": ""}
         ligne = self._ligne()
         v.rechercher_contacts([ligne], "CLE_HERE", True, 100)
-        self.assertEqual(ligne["source_contact"], "osm")
-        faux_here.assert_not_called()
+        self.assertEqual(ligne["source_contact"], "here")
+        faux_osm.assert_not_called()
 
     @mock.patch.object(v, "chercher_osm")
     @mock.patch.object(v, "chercher_here")
@@ -492,13 +496,16 @@ class TestRechercherContacts(unittest.TestCase):
 
     @mock.patch.object(v, "chercher_osm")
     @mock.patch.object(v, "chercher_here")
-    def test_une_seule_source_en_panne_suffit(self, faux_here, faux_osm):
-        # OSM injoignable, HERE muet : la fiche n'a pas été pleinement
-        # évaluée, elle garde ses tentatives.
+    def test_panne_d_une_source_n_empeche_pas_l_evaluation_par_l_autre(self, faux_here, faux_osm):
+        # OSM injoignable, HERE répond (même sans rien trouver) : la fiche a
+        # bien été évaluée, la tentative est comptée. Sinon un simple 429
+        # Overpass efface une réponse HERE propre — c'était le bug qui
+        # bloquait le rattrapage resto-na le 2026-08-06 malgré des sources
+        # individuellement fonctionnelles.
         faux_osm.return_value, faux_here.return_value = None, {}
         ligne = self._ligne()
         v.rechercher_contacts([ligne], "CLE_HERE", True, 100)
-        self.assertEqual(ligne["tentatives_contact"], "")
+        self.assertEqual(ligne["tentatives_contact"], "1")
 
     @mock.patch.object(v, "chercher_osm")
     @mock.patch.object(v, "chercher_here")
@@ -527,6 +534,37 @@ class TestRechercherContacts(unittest.TestCase):
         with mock.patch("builtins.print") as faux_print:
             v.rechercher_contacts([self._ligne()], "CLE_HERE", False, 100)
         self.assertIn("non évaluée", str(faux_print.call_args_list))
+
+    @mock.patch.object(v, "chercher_osm")
+    @mock.patch.object(v, "chercher_here")
+    def test_disjoncteur_osm_apres_echecs_repetes(self, faux_here, faux_osm):
+        # Overpass saturé (tous miroirs à plat) plusieurs fiches de suite :
+        # inutile de continuer à le retaper à chaque fiche, HERE muet ne
+        # doit pas empêcher le disjoncteur de s'ouvrir.
+        faux_here.return_value = {}
+        faux_osm.return_value = None
+        lignes = [self._ligne() for _ in range(v.OSM_DISJONCTEUR_SEUIL + 3)]
+        with mock.patch.object(v.time, "monotonic", return_value=0.0):
+            v.rechercher_contacts(lignes, "CLE_HERE", True, 100)
+        self.assertEqual(faux_osm.call_count, v.OSM_DISJONCTEUR_SEUIL)
+
+    @mock.patch.object(v, "chercher_osm")
+    @mock.patch.object(v, "chercher_here")
+    def test_disjoncteur_osm_se_referme_apres_la_pause(self, faux_here, faux_osm):
+        faux_here.return_value = {}
+        faux_osm.side_effect = ([None] * v.OSM_DISJONCTEUR_SEUIL +
+                                [{"telephone": "05 56 12 34 56", "site": ""}])
+        lignes = [self._ligne() for _ in range(v.OSM_DISJONCTEUR_SEUIL + 2)]
+        # Une horloge par fiche ayant une position (donc atteignant la
+        # branche OSM) : les OSM_DISJONCTEUR_SEUIL premières restent avant la
+        # pause déclenchée par le dernier échec, la suivante encore dedans,
+        # la dernière largement après — le disjoncteur doit s'être refermé.
+        horloges = list(range(v.OSM_DISJONCTEUR_SEUIL)) + [v.OSM_DISJONCTEUR_SEUIL] + \
+            [v.OSM_DISJONCTEUR_SEUIL + v.OSM_DISJONCTEUR_PAUSE + 1]
+        with mock.patch.object(v.time, "monotonic", side_effect=horloges):
+            trouves = v.rechercher_contacts(lignes, "CLE_HERE", True, 100)
+        self.assertEqual(faux_osm.call_count, v.OSM_DISJONCTEUR_SEUIL + 1)
+        self.assertEqual(len(trouves), 1)
 
     @mock.patch.object(v, "chercher_osm")
     @mock.patch.object(v, "chercher_here")
