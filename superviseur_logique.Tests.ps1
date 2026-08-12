@@ -31,3 +31,25 @@ Describe "Test-ProcessFige" {
         Test-ProcessFige -CpuDeltaSecondes 0 -DerniereEcritureCsv $null -Maintenant $maintenant | Should Be $false
     }
 }
+
+Describe "Test-DansDelaiDeGrace" {
+    It "est dans le delai juste apres le demarrage" {
+        $demarrage = Get-Date
+        Test-DansDelaiDeGrace -DemarrageProcess $demarrage -Maintenant $demarrage.AddSeconds(1) | Should Be $true
+    }
+
+    It "est dans le delai juste avant l'echeance" {
+        $demarrage = Get-Date
+        Test-DansDelaiDeGrace -DemarrageProcess $demarrage -Maintenant $demarrage.AddMinutes(4).AddSeconds(59) -DelaiGraceMinutes 5 | Should Be $true
+    }
+
+    It "n'est plus dans le delai a exactement l'echeance" {
+        $demarrage = Get-Date
+        Test-DansDelaiDeGrace -DemarrageProcess $demarrage -Maintenant $demarrage.AddMinutes(5) -DelaiGraceMinutes 5 | Should Be $false
+    }
+
+    It "n'est plus dans le delai largement apres" {
+        $demarrage = Get-Date
+        Test-DansDelaiDeGrace -DemarrageProcess $demarrage -Maintenant $demarrage.AddMinutes(30) -DelaiGraceMinutes 5 | Should Be $false
+    }
+}

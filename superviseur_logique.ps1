@@ -20,3 +20,12 @@ function Test-ProcessFige {
     $ageMinutes = ($Maintenant - $DerniereEcritureCsv).TotalMinutes
     return $ageMinutes -ge $SeuilStalenessMinutes
 }
+
+function Test-DansDelaiDeGrace {
+    param(
+        [DateTime]$DemarrageProcess,
+        [DateTime]$Maintenant,
+        [int]$DelaiGraceMinutes = 5
+    )
+    return ($Maintenant - $DemarrageProcess).TotalMinutes -lt $DelaiGraceMinutes
+}
