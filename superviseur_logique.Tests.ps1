@@ -77,3 +77,47 @@ Describe "Get-NombreRelancesDansLaFenetre" {
         Get-NombreRelancesDansLaFenetre -HorodatagesRelances $relances -Maintenant $maintenant -FenetreMinutes 60 | Should Be 1
     }
 }
+
+Describe "Test-VerrouActif" {
+    BeforeEach {
+        $script:cheminTest = Join-Path $env:TEMP "superviseur_test_$([guid]::NewGuid()).lock"
+    }
+    AfterEach {
+        Remove-Item -Path $script:cheminTest -ErrorAction SilentlyContinue
+    }
+
+    It "rend faux si le fichier verrou n'existe pas" {
+        Test-VerrouActif -CheminVerrou $script:cheminTest | Should Be $false
+    }
+
+    It "rend vrai si le verrou pointe vers un PID vivant" {
+        Set-Content -Path $script:cheminTest -Value "1234"
+        Test-VerrouActif -CheminVerrou $script:cheminTest -EstProcessVivant { param($pid_a_verifier) $true } | Should Be $true
+    }
+
+    It "rend faux si le verrou pointe vers un PID mort" {
+        Set-Content -Path $script:cheminTest -Value "1234"
+        Test-VerrouActif -CheminVerrou $script:cheminTest -EstProcessVivant { param($pid_a_verifier) $false } | Should Be $false
+    }
+
+    It "rend faux si le contenu du verrou est illisible" {
+        Set-Content -Path $script:cheminTest -Value "pas-un-pid"
+        Test-VerrouActif -CheminVerrou $script:cheminTest -EstProcessVivant { param($pid_a_verifier) $true } | Should Be $false
+    }
+}
+
+Describe "Set-Verrou et Remove-Verrou" {
+    It "ecrit puis supprime le fichier verrou" {
+        $chemin = Join-Path $env:TEMP "superviseur_test_$([guid]::NewGuid()).lock"
+        Set-Verrou -CheminVerrou $chemin -ProcessId 4321
+        Test-Path $chemin | Should Be $true
+        (Get-Content $chemin -Raw).Trim() | Should Be "4321"
+        Remove-Verrou -CheminVerrou $chemin
+        Test-Path $chemin | Should Be $false
+    }
+
+    It "Remove-Verrou ne leve pas d'erreur si le fichier n'existe pas" {
+        $chemin = Join-Path $env:TEMP "superviseur_test_$([guid]::NewGuid()).lock"
+        { Remove-Verrou -CheminVerrou $chemin } | Should Not Throw
+    }
+}

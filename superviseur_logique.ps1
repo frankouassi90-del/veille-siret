@@ -39,3 +39,32 @@ function Get-NombreRelancesDansLaFenetre {
     $seuil = $Maintenant.AddMinutes(-$FenetreMinutes)
     return @($HorodatagesRelances | Where-Object { $_ -ge $seuil }).Count
 }
+
+function Test-VerrouActif {
+    param(
+        [string]$CheminVerrou,
+        [scriptblock]$EstProcessVivant = { param($pid_a_verifier) [bool](Get-Process -Id $pid_a_verifier -ErrorAction SilentlyContinue) }
+    )
+    if (-not (Test-Path $CheminVerrou)) {
+        return $false
+    }
+    $contenu = (Get-Content -Path $CheminVerrou -Raw -ErrorAction SilentlyContinue)
+    $pidVerrou = 0
+    if (-not $contenu -or -not [int]::TryParse($contenu.Trim(), [ref]$pidVerrou)) {
+        return $false
+    }
+    return (& $EstProcessVivant $pidVerrou)
+}
+
+function Set-Verrou {
+    param(
+        [string]$CheminVerrou,
+        [int]$ProcessId
+    )
+    Set-Content -Path $CheminVerrou -Value $ProcessId -Encoding utf8
+}
+
+function Remove-Verrou {
+    param([string]$CheminVerrou)
+    Remove-Item -Path $CheminVerrou -ErrorAction SilentlyContinue
+}
