@@ -413,6 +413,7 @@ $LogSuperviseur = Join-Path $PSScriptRoot "superviseur_$Profil.log"
 $CheminVerrou = Join-Path $PSScriptRoot "superviseur_$Profil.lock"
 
 $IntervalleVerifSecondes = 300
+$IntervalleVerificationCourte = 60  # pendant le delai de grace, pour qu'une verification y tombe reellement
 $FenetreCpuSecondes = 20
 $DelaiGraceMinutes = 5
 $SeuilStalenessMinutes = 15
@@ -434,7 +435,7 @@ function Lancer-Rattrapage {
     # comme le `2>&1` du .cmd) — stdout reste dans le fichier habituel,
     # stderr dans un ".err" a cote (jamais sollicite pendant les blocages
     # observes, les pannes reseau etant toutes imprimees sur stdout).
-    $arguments = @("--profil", $Profil, "--rattrapage-contacts", "--max-recherche-contact", $Plafond)
+    $arguments = @($Script, "--profil", $Profil, "--rattrapage-contacts", "--max-recherche-contact", $Plafond)
     try {
         return Start-Process -FilePath $PY -ArgumentList $arguments `
             -RedirectStandardOutput $LogRattrapage -RedirectStandardError "$LogRattrapage.err" `
@@ -483,7 +484,15 @@ try {
     $horodatagesRelances = @()
 
     while ($true) {
-        Start-Sleep -Seconds $IntervalleVerifSecondes
+        # Intervalle court pendant le delai de grace : avec un intervalle
+        # egal au delai de grace, la toute premiere verification tombe
+        # toujours juste APRES l'echeance (le sleep la depasse), et le
+        # continue ci-dessous ne se declenche jamais - decouvert en review
+        # de la Task 5. Un intervalle plus court garantit qu'au moins une
+        # verification tombe reellement dans la fenetre de grace.
+        $enDelaiDeGrace = Test-DansDelaiDeGrace -DemarrageProcess $demarrageProcess -Maintenant (Get-Date) -DelaiGraceMinutes $DelaiGraceMinutes
+        $intervalleCourant = if ($enDelaiDeGrace) { $IntervalleVerificationCourte } else { $IntervalleVerifSecondes }
+        Start-Sleep -Seconds $intervalleCourant
 
         $processActif = Get-Process -Id $process.Id -ErrorAction SilentlyContinue
         if (-not $processActif) {
