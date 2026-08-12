@@ -53,3 +53,27 @@ Describe "Test-DansDelaiDeGrace" {
         Test-DansDelaiDeGrace -DemarrageProcess $demarrage -Maintenant $demarrage.AddMinutes(30) -DelaiGraceMinutes 5 | Should Be $false
     }
 }
+
+Describe "Get-NombreRelancesDansLaFenetre" {
+    It "rend zero sans aucune relance" {
+        Get-NombreRelancesDansLaFenetre -HorodatagesRelances @() -Maintenant (Get-Date) | Should Be 0
+    }
+
+    It "compte les relances toutes dans la fenetre" {
+        $maintenant = Get-Date
+        $relances = 1..5 | ForEach-Object { $maintenant.AddMinutes(-($_ * 10)) }
+        Get-NombreRelancesDansLaFenetre -HorodatagesRelances $relances -Maintenant $maintenant -FenetreMinutes 60 | Should Be 5
+    }
+
+    It "exclut les relances hors fenetre" {
+        $maintenant = Get-Date
+        $relances = @($maintenant.AddMinutes(-10), $maintenant.AddMinutes(-30), $maintenant.AddHours(-2), $maintenant.AddHours(-3))
+        Get-NombreRelancesDansLaFenetre -HorodatagesRelances $relances -Maintenant $maintenant -FenetreMinutes 60 | Should Be 2
+    }
+
+    It "inclut une relance a exactement la limite de la fenetre" {
+        $maintenant = Get-Date
+        $relances = @($maintenant.AddMinutes(-60))
+        Get-NombreRelancesDansLaFenetre -HorodatagesRelances $relances -Maintenant $maintenant -FenetreMinutes 60 | Should Be 1
+    }
+}

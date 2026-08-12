@@ -29,3 +29,13 @@ function Test-DansDelaiDeGrace {
     )
     return ($Maintenant - $DemarrageProcess).TotalMinutes -lt $DelaiGraceMinutes
 }
+
+function Get-NombreRelancesDansLaFenetre {
+    param(
+        [DateTime[]]$HorodatagesRelances = @(),
+        [DateTime]$Maintenant,
+        [int]$FenetreMinutes = 60
+    )
+    $seuil = $Maintenant.AddMinutes(-$FenetreMinutes)
+    return @($HorodatagesRelances | Where-Object { $_ -ge $seuil }).Count
+}
