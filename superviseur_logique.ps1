@@ -8,7 +8,7 @@ function Test-ProcessFige {
     param(
         [double]$CpuDeltaSecondes,
         [Nullable[DateTime]]$DerniereEcritureCsv,
-        [DateTime]$Maintenant,
+        [Parameter(Mandatory = $true)][DateTime]$Maintenant,
         [int]$SeuilStalenessMinutes = 15
     )
     if ($CpuDeltaSecondes -gt 0) {
@@ -23,8 +23,8 @@ function Test-ProcessFige {
 
 function Test-DansDelaiDeGrace {
     param(
-        [DateTime]$DemarrageProcess,
-        [DateTime]$Maintenant,
+        [Parameter(Mandatory = $true)][DateTime]$DemarrageProcess,
+        [Parameter(Mandatory = $true)][DateTime]$Maintenant,
         [int]$DelaiGraceMinutes = 5
     )
     return ($Maintenant - $DemarrageProcess).TotalMinutes -lt $DelaiGraceMinutes
@@ -43,7 +43,12 @@ function Get-NombreRelancesDansLaFenetre {
 function Test-VerrouActif {
     param(
         [string]$CheminVerrou,
-        [scriptblock]$EstProcessVivant = { param($pid_a_verifier) [bool](Get-Process -Id $pid_a_verifier -ErrorAction SilentlyContinue) }
+        # Verifie non seulement que le PID est vivant, mais que c'est bien un
+        # process PowerShell : un PID recycle apres redemarrage (le
+        # superviseur ne survit pas a un reboot, donc un verrou perime est un
+        # risque reel) peut sinon desactiver la protection en silence si ce
+        # PID a ete reattribue a n'importe quel autre programme.
+        [scriptblock]$EstProcessVivant = { param($pid_a_verifier) $p = Get-Process -Id $pid_a_verifier -ErrorAction SilentlyContinue; [bool]$p -and ($p.ProcessName -like 'powershell*' -or $p.ProcessName -like 'pwsh*') }
     )
     if (-not (Test-Path $CheminVerrou)) {
         return $false

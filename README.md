@@ -205,6 +205,21 @@ python veille_prospection.py --profil resto-na --rattrapage-contacts --max-reche
 | `--max-recherche-contact N` | nombre de fiches traitées par exécution (défaut 100) |
 | `--rattrapage-contacts` | traite le stock du profil, sans collecte |
 
+**Rattrapage surveillé.** Un rattrapage complet sur un gros backlog (resto-na :
+environ 3 900 fiches) peut prendre plusieurs heures, largement de quoi
+traverser une mise en veille Windows — cause déjà observée de blocages
+silencieux (process toujours « vivant » d'après Windows, mais CPU à
+l'arrêt). C'est pourquoi `rattrapage_resto_na.cmd` ne lance plus Python
+directement : il délègue à `superviser_rattrapage.ps1`, qui surveille le
+process, détecte un blocage (CPU quasi nul **et** CSV non modifié depuis un
+moment) et le relance automatiquement — jusqu'à 5 relances par heure
+glissante, au-delà desquelles il s'arrête et journalise qu'une intervention
+manuelle est nécessaire plutôt que de boucler indéfiniment. Le déroulé de la
+nuit se journalise dans `superviseur_<profil>.log` (ex.
+`superviseur_resto-na.log`, à côté du script, jamais tronqué — accumule tout
+l'historique) ; un verrou `superviseur_<profil>.lock` empêche deux
+superviseurs concurrents sur le même profil.
+
 **Ordre des sources.** HERE est toujours tenté en premier, y compris en
 mode rattrapage : son quota (250 000 requêtes/mois) reste très large face à
 un backlog de plusieurs milliers de fiches, alors qu'attendre sur des

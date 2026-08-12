@@ -10,6 +10,8 @@ etat*.json
 rattrapage*.json
 rattrapage_*_log.txt
 rattrapage_*_log.txt.err
+rattrapage_*_log.*.txt
+rattrapage_*_log.txt.*.err
 
 # Superviseur de rattrapage : journal accumule + verrou transitoire
 superviseur_*.log

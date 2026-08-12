@@ -18,7 +18,14 @@ $IntervalleVerifSecondes = 300
 $IntervalleVerificationCourte = 60
 $FenetreCpuSecondes = 20
 $DelaiGraceMinutes = 5
-$SeuilStalenessMinutes = 15
+# 45 min (et non 15) : le CSV n'est sauvegarde que tous les 50 fiches, et une
+# seule fiche peut legitimement bloquer ~75s dans un contexte reseau degrade
+# (4 miroirs Overpass a 15s de delai dur chacun, puis HERE). 50 fiches dans
+# ce contexte peuvent donc depasser 15 min sans ecriture CSV alors que le
+# process est parfaitement sain - un seuil trop serre declencherait un
+# kill+relance a tort, gaspillant le budget de relances (voir LimiteRelances)
+# et tronquant le log de la tentative en cours (voir Lancer-Rattrapage).
+$SeuilStalenessMinutes = 45
 $LimiteRelances = 5
 $FenetreRelancesMinutes = 60
 
@@ -26,6 +33,27 @@ function Ecrire-Journal {
     param([string]$Message)
     $ligne = "{0:yyyy-MM-dd HH:mm:ss} - $Message" -f (Get-Date)
     Add-Content -Path $LogSuperviseur -Value $ligne
+}
+
+function Archiver-LogSiPresent {
+    # Renomme un log existant en lui inserant un horodatage avant son
+    # extension (ex. rattrapage_resto_na_log.txt -> ..._log.20260812-143022.txt)
+    # au lieu de le laisser ecraser par la prochaine redirection Start-Process.
+    # Sans ca, chaque relance efface la trace de ce qui s'est passe juste
+    # avant le blocage detecte - precisement ce qu'il faut pour comprendre
+    # pourquoi ca a bloque.
+    param(
+        [string]$Chemin,
+        [string]$Horodatage
+    )
+    if (-not (Test-Path $Chemin)) {
+        return
+    }
+    $dossier = Split-Path -Parent $Chemin
+    $nomBase = [System.IO.Path]::GetFileNameWithoutExtension($Chemin)
+    $extension = [System.IO.Path]::GetExtension($Chemin)
+    $cheminArchive = Join-Path $dossier "$nomBase.$Horodatage$extension"
+    Move-Item -Path $Chemin -Destination $cheminArchive -Force
 }
 
 function Lancer-Rattrapage {
@@ -37,6 +65,10 @@ function Lancer-Rattrapage {
     # comme le `2>&1` du .cmd) — stdout reste dans le fichier habituel,
     # stderr dans un ".err" a cote (jamais sollicite pendant les blocages
     # observes, les pannes reseau etant toutes imprimees sur stdout).
+    $horodatage = Get-Date -Format "yyyyMMdd-HHmmss"
+    Archiver-LogSiPresent -Chemin $LogRattrapage -Horodatage $horodatage
+    Archiver-LogSiPresent -Chemin "$LogRattrapage.err" -Horodatage $horodatage
+
     $arguments = @($Script, "--profil", $Profil, "--rattrapage-contacts", "--max-recherche-contact", $Plafond)
     try {
         return Start-Process -FilePath $PY -ArgumentList $arguments `
@@ -81,6 +113,7 @@ Set-Verrou -CheminVerrou $CheminVerrou -ProcessId $PID
 try {
     Ecrire-Journal "Demarrage du superviseur pour le profil '$Profil' (plafond $Plafond)."
 
+    $bilanReference = Lire-BilanCsv
     $process = Lancer-Rattrapage
     $demarrageProcess = Get-Date
     $horodatagesRelances = @()
@@ -97,8 +130,29 @@ try {
 
         $processActif = Get-Process -Id $process.Id -ErrorAction SilentlyContinue
         if (-not $processActif) {
-            $bilan = Lire-BilanCsv
-            Ecrire-Journal "Run termine (process arrete de lui-meme). Bilan : $($bilan.Traitees) traitees, $($bilan.AvecTel) avec telephone."
+            # Bilan relatif a CETTE session (depuis le dernier (re)lancement),
+            # pas le total cumule du CSV depuis toujours - sinon un run qui ne
+            # trouve aucune fiche eligible (backlog deja termine, ou plantage
+            # immediat) loguerait le total historique comme si c'etait un
+            # succes de cette nuit.
+            $bilanActuel = Lire-BilanCsv
+            $deltaTraitees = $bilanActuel.Traitees - $bilanReference.Traitees
+            $deltaAvecTel = $bilanActuel.AvecTel - $bilanReference.AvecTel
+            $resumeSession = "Cette session : +$deltaTraitees traitees, +$deltaAvecTel avec telephone (total cumule : $($bilanActuel.Traitees) traitees, $($bilanActuel.AvecTel) avec telephone)."
+
+            # Code de sortie lu sur l'objet retourne par Start-Process (pas
+            # $processActif, qui est $null ici) : distingue un arret normal
+            # d'un plantage, pour ne pas confondre les deux dans le journal.
+            $codeSortie = $null
+            if ($process.HasExited) {
+                $codeSortie = $process.ExitCode
+            }
+
+            if ($null -ne $codeSortie -and $codeSortie -ne 0) {
+                Ecrire-Journal "Run termine avec code de sortie $codeSortie (probable erreur) - verifier $LogRattrapage. $resumeSession"
+            } else {
+                Ecrire-Journal "Run termine. $resumeSession"
+            }
             break
         }
 
@@ -133,10 +187,26 @@ try {
             Ecrire-Journal "Blocage detecte (CPU immobile, CSV non modifie depuis $SeuilStalenessMinutes+ min) - relance (#$nbRecentes cette heure)."
             Arreter-Process -ProcessId $process.Id
             Start-Sleep -Seconds 2
+            # Bilan de reference remis a jour ici : le CSV a pu progresser
+            # entre le debut de session precedent et cette relance (sauvegarde
+            # periodique tous les 50 fiches avant le blocage).
+            $bilanReference = Lire-BilanCsv
             $process = Lancer-Rattrapage
             $demarrageProcess = Get-Date
         }
     }
+} catch {
+    # Erreur inattendue (ex. Add-Content en echec, race sur Get-Item $CsvPath) :
+    # sans ce catch, le superviseur mourrait en silence en laissant le process
+    # Python surveille orphelin (toujours vivant, mais plus supervise par
+    # personne). On journalise, on tue le process surveille s'il existe
+    # encore, puis on relance l'erreur pour que le superviseur se termine
+    # avec un code d'erreur visible plutot que de disparaitre sans trace.
+    Ecrire-Journal "Erreur inattendue dans la boucle de supervision : $_"
+    if ($process) {
+        Arreter-Process -ProcessId $process.Id
+    }
+    throw
 } finally {
     Remove-Verrou -CheminVerrou $CheminVerrou
 }
