@@ -136,8 +136,12 @@ try {
             # immediat) loguerait le total historique comme si c'etait un
             # succes de cette nuit.
             $bilanActuel = Lire-BilanCsv
-            $deltaTraitees = $bilanActuel.Traitees - $bilanReference.Traitees
-            $deltaAvecTel = $bilanActuel.AvecTel - $bilanReference.AvecTel
+            # Plancher a 0 : si Lire-BilanCsv retombe sur son repli {0;0} pour
+            # une seule des deux lectures (Import-Csv en echec cote reference
+            # ou cote final), le delta ne doit pas s'afficher negatif dans le
+            # journal.
+            $deltaTraitees = [Math]::Max(0, $bilanActuel.Traitees - $bilanReference.Traitees)
+            $deltaAvecTel = [Math]::Max(0, $bilanActuel.AvecTel - $bilanReference.AvecTel)
             $resumeSession = "Cette session : +$deltaTraitees traitees, +$deltaAvecTel avec telephone (total cumule : $($bilanActuel.Traitees) traitees, $($bilanActuel.AvecTel) avec telephone)."
 
             # Code de sortie lu sur l'objet retourne par Start-Process (pas
@@ -199,13 +203,19 @@ try {
     # Erreur inattendue (ex. Add-Content en echec, race sur Get-Item $CsvPath) :
     # sans ce catch, le superviseur mourrait en silence en laissant le process
     # Python surveille orphelin (toujours vivant, mais plus supervise par
-    # personne). On journalise, on tue le process surveille s'il existe
-    # encore, puis on relance l'erreur pour que le superviseur se termine
-    # avec un code d'erreur visible plutot que de disparaitre sans trace.
-    Ecrire-Journal "Erreur inattendue dans la boucle de supervision : $_"
+    # personne). On tue d'abord le process surveille s'il existe encore, on
+    # journalise ensuite, puis on relance l'erreur pour que le superviseur se
+    # termine avec un code d'erreur visible plutot que de disparaitre sans
+    # trace. Ordre important : si l'erreur qui a declenche ce catch est un
+    # echec d'Add-Content (le scenario cite juste au-dessus), Ecrire-Journal
+    # echoue a son tour ($ErrorActionPreference = "Stop") - si elle passait
+    # en premier, elle interromprait le catch avant Arreter-Process et le
+    # process surveille resterait orphelin, exactement le bug que ce catch
+    # est cense corriger.
     if ($process) {
         Arreter-Process -ProcessId $process.Id
     }
+    Ecrire-Journal "Erreur inattendue dans la boucle de supervision : $_"
     throw
 } finally {
     Remove-Verrou -CheminVerrou $CheminVerrou
