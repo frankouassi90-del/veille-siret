@@ -672,7 +672,7 @@ demande — cette vérification couvre tout ce qui peut l'être
 déterministement ; la détection de blocage elle-même est déjà couverte par
 les 19 tests Pester des Tasks 1-4.
 
-- [ ] **Step 1 : Run propre de bout en bout, petit plafond**
+- [x] **Step 1 : Run propre de bout en bout, petit plafond**
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\superviser_rattrapage.ps1 -Profil national -Plafond 5
@@ -693,7 +693,7 @@ Après la fin (5 fiches traitées, run court) :
   chiffres cohérents avec `suivi_national.csv`.
 - `superviseur_national.lock` a été supprimé.
 
-- [ ] **Step 2 : Vérifier la détection "process disparu"**
+- [x] **Step 2 : Vérifier la détection "process disparu"**
 
 Relancer avec un plafond très bas pour avoir le temps d'intervenir :
 
@@ -708,7 +708,7 @@ détecte l'absence du process et s'arrête proprement (bilan + suppression du
 verrou), sans tenter de le relancer (comportement attendu : un arrêt propre
 n'est pas un blocage).
 
-- [ ] **Step 3 : Vérifier le verrou anti-double-lancement**
+- [x] **Step 3 : Vérifier le verrou anti-double-lancement**
 
 Lancer un superviseur sur `national`, puis, pendant qu'il tourne, en lancer
 un second sur le même profil dans une autre fenêtre PowerShell :
@@ -721,14 +721,14 @@ Vérifier que le second s'arrête immédiatement (`exit 1`) avec le message de
 verrou actif dans `superviseur_national.log`, sans lancer de second process
 Python.
 
-- [ ] **Step 4 : Nettoyage**
+- [x] **Step 4 : Nettoyage**
 
 Une fois les vérifications faites, supprimer les fichiers de test générés
 si besoin (`superviseur_national.log`, `rattrapage_national_log.txt*`) —
 ils sont dans `.gitignore` donc sans risque pour le dépôt, mais autant
 repartir propre pour le prochain vrai rattrapage.
 
-- [ ] **Step 5 : Commit final si des ajustements ont été nécessaires**
+- [x] **Step 5 : Commit final si des ajustements ont été nécessaires**
 
 Si la vérification manuelle a révélé un bug (comportement différent de ce
 qui est décrit ci-dessus), corriger le fichier concerné et committer avec un
