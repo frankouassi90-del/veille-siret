@@ -4,6 +4,24 @@ Format libre, entrées les plus récentes en premier. On y note les changements
 qui affectent le comportement ou les résultats du pipeline — pas le détail
 commit par commit (voir `git log` pour ça).
 
+## 2026-08-12
+
+**Superviseur automatique pour les rattrapages longue durée.** Ajout de
+`superviser_rattrapage.ps1`, qui encadre désormais tout lancement
+`--rattrapage-contacts` (plusieurs heures, comme le backlog resto-na) : il
+détecte un process Python figé (CPU quasi nul **et** CSV non modifié depuis
+un moment) et le relance automatiquement (`Stop-Process` puis
+`Start-Process`), avec une limite de 5 relances par heure glissante avant
+d'abandonner et de journaliser qu'une intervention manuelle est nécessaire.
+Un verrou anti-double-lancement (`superviseur_<profil>.lock`) empêche deux
+superviseurs concurrents sur le même profil, et un journal persistant
+(`superviseur_<profil>.log`, jamais tronqué, accumulé au fil des sessions)
+garde l'historique de tous les incidents. `rattrapage_resto_na.cmd` passe
+désormais par ce superviseur au lieu de lancer Python directement. Objectif :
+ne plus nécessiter de surveillance manuelle nocturne — jusqu'ici assurée à la
+main par Claude, relance après relance, dans la nuit du 2026-08-06 au
+2026-08-09.
+
 ## 2026-08-10
 
 Débogage du rattrapage sur le backlog resto-na (3914 fiches, Nouvelle-Aquitaine),

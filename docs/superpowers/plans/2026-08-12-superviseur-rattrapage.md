@@ -28,12 +28,12 @@
 **Interfaces:**
 - Produces: `Test-ProcessFige [-CpuDeltaSecondes <double>] [-DerniereEcritureCsv <DateTime?>] [-Maintenant <DateTime>] [-SeuilStalenessMinutes <int> = 15]` → `[bool]`
 
-- [ ] **Step 1: Vérifier la version de Pester disponible**
+- [x] **Step 1: Vérifier la version de Pester disponible**
 
 Run: `powershell -NoProfile -Command "Get-Module -ListAvailable Pester | Select-Object Name,Version"`
 Note le résultat — sert de référence si la syntaxe `Should -Be` échoue plus tard (voir Global Constraints).
 
-- [ ] **Step 2: Écrire le fichier de test (échoue au départ — la fonction n'existe pas encore)**
+- [x] **Step 2: Écrire le fichier de test (échoue au départ — la fonction n'existe pas encore)**
 
 Créer `superviseur_logique.Tests.ps1` :
 
@@ -73,12 +73,12 @@ Describe "Test-ProcessFige" {
 }
 ```
 
-- [ ] **Step 3: Lancer les tests, vérifier qu'ils échouent**
+- [x] **Step 3: Lancer les tests, vérifier qu'ils échouent**
 
 Run: `powershell -NoProfile -Command "Invoke-Pester -Path .\superviseur_logique.Tests.ps1"`
 Expected: échec — `Test-ProcessFige` n'est pas définie (le fichier `superviseur_logique.ps1` n'existe pas encore).
 
-- [ ] **Step 4: Créer `superviseur_logique.ps1` avec l'implémentation minimale**
+- [x] **Step 4: Créer `superviseur_logique.ps1` avec l'implémentation minimale**
 
 ```powershell
 # -*- coding: utf-8 -*-
@@ -105,12 +105,12 @@ function Test-ProcessFige {
 }
 ```
 
-- [ ] **Step 5: Lancer les tests, vérifier qu'ils passent**
+- [x] **Step 5: Lancer les tests, vérifier qu'ils passent**
 
 Run: `powershell -NoProfile -Command "Invoke-Pester -Path .\superviseur_logique.Tests.ps1"`
 Expected: 5 tests, 0 échec.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add superviseur_logique.ps1 superviseur_logique.Tests.ps1
@@ -128,7 +128,7 @@ git commit -m "feat: ajoute Test-ProcessFige, detection de blocage par CPU+mtime
 **Interfaces:**
 - Produces: `Test-DansDelaiDeGrace [-DemarrageProcess <DateTime>] [-Maintenant <DateTime>] [-DelaiGraceMinutes <int> = 5]` → `[bool]`
 
-- [ ] **Step 1: Ajouter les tests (échouent — fonction pas encore définie)**
+- [x] **Step 1: Ajouter les tests (échouent — fonction pas encore définie)**
 
 Ajouter à `superviseur_logique.Tests.ps1`, après le bloc `Describe "Test-ProcessFige"` :
 
@@ -156,12 +156,12 @@ Describe "Test-DansDelaiDeGrace" {
 }
 ```
 
-- [ ] **Step 2: Lancer les tests, vérifier l'échec sur ce bloc**
+- [x] **Step 2: Lancer les tests, vérifier l'échec sur ce bloc**
 
 Run: `powershell -NoProfile -Command "Invoke-Pester -Path .\superviseur_logique.Tests.ps1"`
 Expected: les tests `Test-ProcessFige` passent toujours, les 4 nouveaux `Test-DansDelaiDeGrace` échouent (fonction non définie).
 
-- [ ] **Step 3: Ajouter l'implémentation à `superviseur_logique.ps1`**
+- [x] **Step 3: Ajouter l'implémentation à `superviseur_logique.ps1`**
 
 Ajouter à la fin du fichier :
 
@@ -176,12 +176,12 @@ function Test-DansDelaiDeGrace {
 }
 ```
 
-- [ ] **Step 4: Lancer les tests, vérifier qu'ils passent tous**
+- [x] **Step 4: Lancer les tests, vérifier qu'ils passent tous**
 
 Run: `powershell -NoProfile -Command "Invoke-Pester -Path .\superviseur_logique.Tests.ps1"`
 Expected: 9 tests, 0 échec.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add superviseur_logique.ps1 superviseur_logique.Tests.ps1
@@ -199,7 +199,7 @@ git commit -m "feat: ajoute Test-DansDelaiDeGrace, delai de grace apres lancemen
 **Interfaces:**
 - Produces: `Get-NombreRelancesDansLaFenetre [-HorodatagesRelances <DateTime[]>] [-Maintenant <DateTime>] [-FenetreMinutes <int> = 60]` → `[int]`
 
-- [ ] **Step 1: Ajouter les tests (échouent)**
+- [x] **Step 1: Ajouter les tests (échouent)**
 
 Ajouter à `superviseur_logique.Tests.ps1` :
 
@@ -229,12 +229,12 @@ Describe "Get-NombreRelancesDansLaFenetre" {
 }
 ```
 
-- [ ] **Step 2: Lancer les tests, vérifier l'échec sur ce bloc**
+- [x] **Step 2: Lancer les tests, vérifier l'échec sur ce bloc**
 
 Run: `powershell -NoProfile -Command "Invoke-Pester -Path .\superviseur_logique.Tests.ps1"`
 Expected: les 9 tests précédents passent, les 4 nouveaux échouent.
 
-- [ ] **Step 3: Ajouter l'implémentation**
+- [x] **Step 3: Ajouter l'implémentation**
 
 Ajouter à la fin de `superviseur_logique.ps1` :
 
@@ -250,12 +250,12 @@ function Get-NombreRelancesDansLaFenetre {
 }
 ```
 
-- [ ] **Step 4: Lancer les tests, vérifier qu'ils passent tous**
+- [x] **Step 4: Lancer les tests, vérifier qu'ils passent tous**
 
 Run: `powershell -NoProfile -Command "Invoke-Pester -Path .\superviseur_logique.Tests.ps1"`
 Expected: 13 tests, 0 échec.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add superviseur_logique.ps1 superviseur_logique.Tests.ps1
@@ -276,7 +276,7 @@ git commit -m "feat: ajoute Get-NombreRelancesDansLaFenetre, comptage des relanc
 - Produces: `Remove-Verrou [-CheminVerrou <string>]` → (aucun retour, supprime le fichier si présent)
 - Consumes (dans les tests) : `New-Item`, `Set-Content`, `Remove-Item` (cmdlets standard, fichiers temporaires sous `$env:TEMP`)
 
-- [ ] **Step 1: Ajouter les tests (échouent)**
+- [x] **Step 1: Ajouter les tests (échouent)**
 
 Ajouter à `superviseur_logique.Tests.ps1` :
 
@@ -326,12 +326,12 @@ Describe "Set-Verrou et Remove-Verrou" {
 }
 ```
 
-- [ ] **Step 2: Lancer les tests, vérifier l'échec sur ces deux blocs**
+- [x] **Step 2: Lancer les tests, vérifier l'échec sur ces deux blocs**
 
 Run: `powershell -NoProfile -Command "Invoke-Pester -Path .\superviseur_logique.Tests.ps1"`
 Expected: les 13 tests précédents passent, les 6 nouveaux échouent.
 
-- [ ] **Step 3: Ajouter l'implémentation**
+- [x] **Step 3: Ajouter l'implémentation**
 
 Ajouter à la fin de `superviseur_logique.ps1` :
 
@@ -366,12 +366,12 @@ function Remove-Verrou {
 }
 ```
 
-- [ ] **Step 4: Lancer les tests, vérifier qu'ils passent tous**
+- [x] **Step 4: Lancer les tests, vérifier qu'ils passent tous**
 
 Run: `powershell -NoProfile -Command "Invoke-Pester -Path .\superviseur_logique.Tests.ps1"`
 Expected: 19 tests, 0 échec.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add superviseur_logique.ps1 superviseur_logique.Tests.ps1
@@ -393,7 +393,7 @@ Pas de tests unitaires pour cette tâche : c'est de l'orchestration OS directe
 (`Start-Process`/`Stop-Process`/`Get-Process`), qui s'appuie sur les
 fonctions déjà testées aux Tasks 1-4. Vérification manuelle en Task 8.
 
-- [ ] **Step 1: Écrire `superviser_rattrapage.ps1`**
+- [x] **Step 1: Écrire `superviser_rattrapage.ps1`**
 
 ```powershell
 [CmdletBinding()]
@@ -413,6 +413,7 @@ $LogSuperviseur = Join-Path $PSScriptRoot "superviseur_$Profil.log"
 $CheminVerrou = Join-Path $PSScriptRoot "superviseur_$Profil.lock"
 
 $IntervalleVerifSecondes = 300
+$IntervalleVerificationCourte = 60  # pendant le delai de grace, pour qu'une verification y tombe reellement
 $FenetreCpuSecondes = 20
 $DelaiGraceMinutes = 5
 $SeuilStalenessMinutes = 15
@@ -434,7 +435,7 @@ function Lancer-Rattrapage {
     # comme le `2>&1` du .cmd) — stdout reste dans le fichier habituel,
     # stderr dans un ".err" a cote (jamais sollicite pendant les blocages
     # observes, les pannes reseau etant toutes imprimees sur stdout).
-    $arguments = @("--profil", $Profil, "--rattrapage-contacts", "--max-recherche-contact", $Plafond)
+    $arguments = @($Script, "--profil", $Profil, "--rattrapage-contacts", "--max-recherche-contact", $Plafond)
     try {
         return Start-Process -FilePath $PY -ArgumentList $arguments `
             -RedirectStandardOutput $LogRattrapage -RedirectStandardError "$LogRattrapage.err" `
@@ -483,7 +484,15 @@ try {
     $horodatagesRelances = @()
 
     while ($true) {
-        Start-Sleep -Seconds $IntervalleVerifSecondes
+        # Intervalle court pendant le delai de grace : avec un intervalle
+        # egal au delai de grace, la toute premiere verification tombe
+        # toujours juste APRES l'echeance (le sleep la depasse), et le
+        # continue ci-dessous ne se declenche jamais - decouvert en review
+        # de la Task 5. Un intervalle plus court garantit qu'au moins une
+        # verification tombe reellement dans la fenetre de grace.
+        $enDelaiDeGrace = Test-DansDelaiDeGrace -DemarrageProcess $demarrageProcess -Maintenant (Get-Date) -DelaiGraceMinutes $DelaiGraceMinutes
+        $intervalleCourant = if ($enDelaiDeGrace) { $IntervalleVerificationCourte } else { $IntervalleVerifSecondes }
+        Start-Sleep -Seconds $intervalleCourant
 
         $processActif = Get-Process -Id $process.Id -ErrorAction SilentlyContinue
         if (-not $processActif) {
@@ -532,12 +541,12 @@ try {
 }
 ```
 
-- [ ] **Step 2: Vérification syntaxique**
+- [x] **Step 2: Vérification syntaxique**
 
 Run: `powershell -NoProfile -Command "$null = [System.Management.Automation.PSParser]::Tokenize((Get-Content .\superviser_rattrapage.ps1 -Raw), [ref]$null); Write-Output 'Syntaxe OK'"`
 Expected: `Syntaxe OK`, aucune erreur de parsing.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add superviser_rattrapage.ps1
@@ -551,7 +560,7 @@ git commit -m "feat: ajoute le script d'orchestration superviser_rattrapage.ps1"
 **Files:**
 - Modify: `rattrapage_resto_na.cmd`
 
-- [ ] **Step 1: Remplacer l'appel Python direct par l'appel au superviseur**
+- [x] **Step 1: Remplacer l'appel Python direct par l'appel au superviseur**
 
 Contenu actuel (à remplacer) :
 
@@ -584,7 +593,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0superviser_rattrap
 exit /b %ERRORLEVEL%
 ```
 
-- [ ] **Step 2: Commit**
+- [x] **Step 2: Commit**
 
 ```bash
 git add rattrapage_resto_na.cmd
@@ -598,7 +607,7 @@ git commit -m "feat: rattrapage_resto_na.cmd delegue au superviseur automatique"
 **Files:**
 - Modify: `.gitignore`
 
-- [ ] **Step 1: Remplacer la ligne unique par des motifs génériques, ajouter les fichiers du superviseur**
+- [x] **Step 1: Remplacer la ligne unique par des motifs génériques, ajouter les fichiers du superviseur**
 
 Contenu actuel (à remplacer) :
 
@@ -630,12 +639,12 @@ superviseur_*.lock
 (`rattrapage_resto_na_log.txt` était nommé en dur pour ce seul profil — le
 motif générique couvre aussi un futur `rattrapage_national_log.txt` etc.)
 
-- [ ] **Step 2: Vérifier que git ne suit aucun des fichiers concernés**
+- [x] **Step 2: Vérifier que git ne suit aucun des fichiers concernés**
 
 Run: `git status --porcelain`
 Expected: aucun fichier `rattrapage_*_log.txt*`, `superviseur_*.log` ou `superviseur_*.lock` listé comme suivi.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add .gitignore
@@ -663,7 +672,7 @@ demande — cette vérification couvre tout ce qui peut l'être
 déterministement ; la détection de blocage elle-même est déjà couverte par
 les 19 tests Pester des Tasks 1-4.
 
-- [ ] **Step 1 : Run propre de bout en bout, petit plafond**
+- [x] **Step 1 : Run propre de bout en bout, petit plafond**
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\superviser_rattrapage.ps1 -Profil national -Plafond 5
@@ -684,7 +693,7 @@ Après la fin (5 fiches traitées, run court) :
   chiffres cohérents avec `suivi_national.csv`.
 - `superviseur_national.lock` a été supprimé.
 
-- [ ] **Step 2 : Vérifier la détection "process disparu"**
+- [x] **Step 2 : Vérifier la détection "process disparu"**
 
 Relancer avec un plafond très bas pour avoir le temps d'intervenir :
 
@@ -699,7 +708,7 @@ détecte l'absence du process et s'arrête proprement (bilan + suppression du
 verrou), sans tenter de le relancer (comportement attendu : un arrêt propre
 n'est pas un blocage).
 
-- [ ] **Step 3 : Vérifier le verrou anti-double-lancement**
+- [x] **Step 3 : Vérifier le verrou anti-double-lancement**
 
 Lancer un superviseur sur `national`, puis, pendant qu'il tourne, en lancer
 un second sur le même profil dans une autre fenêtre PowerShell :
@@ -712,14 +721,14 @@ Vérifier que le second s'arrête immédiatement (`exit 1`) avec le message de
 verrou actif dans `superviseur_national.log`, sans lancer de second process
 Python.
 
-- [ ] **Step 4 : Nettoyage**
+- [x] **Step 4 : Nettoyage**
 
 Une fois les vérifications faites, supprimer les fichiers de test générés
 si besoin (`superviseur_national.log`, `rattrapage_national_log.txt*`) —
 ils sont dans `.gitignore` donc sans risque pour le dépôt, mais autant
 repartir propre pour le prochain vrai rattrapage.
 
-- [ ] **Step 5 : Commit final si des ajustements ont été nécessaires**
+- [x] **Step 5 : Commit final si des ajustements ont été nécessaires**
 
 Si la vérification manuelle a révélé un bug (comportement différent de ce
 qui est décrit ci-dessus), corriger le fichier concerné et committer avec un
